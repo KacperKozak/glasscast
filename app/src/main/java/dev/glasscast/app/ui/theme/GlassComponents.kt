@@ -62,19 +62,6 @@ fun Modifier.glassSurface(
     .background(GlossFill)
     .then(if (rim) Modifier.specularRim(shape) else Modifier)
 
-/** Accent-tinted glass with a luminous gradient fill and a matching tinted rim. */
-fun Modifier.tintedGlass(shape: Shape, accent: Color, strength: Float = 1f): Modifier = clip(shape)
-    .background(
-        Brush.verticalGradient(
-            listOf(accent.copy(alpha = 0.24f * strength), accent.copy(alpha = 0.10f * strength)),
-        ),
-    )
-    .border(
-        1.dp,
-        Brush.verticalGradient(listOf(accent.copy(alpha = 0.42f * strength), accent.copy(alpha = 0.06f))),
-        shape,
-    )
-
 /** Borderless floating keycap face with a whisper of top sheen. */
 fun Modifier.keyFace(fill: Color, shape: Shape = GlassShapes.Key): Modifier = clip(shape)
     .background(fill)
@@ -93,7 +80,8 @@ fun GlassSectionLabel(text: String, modifier: Modifier = Modifier, color: Color 
 }
 
 /**
- * Minimal pill chip. Untinted when idle, accent-tinted glass when [selected].
+ * Minimal pill chip: a hairline outline when idle, a [tintWash] when [selected].
+ * [accent] defaults to the current [LocalGlassTint].
  */
 @Composable
 fun GlassChip(
@@ -101,7 +89,7 @@ fun GlassChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     selected: Boolean = false,
-    accent: Color = GlassColors.Accent,
+    accent: Color = LocalGlassTint.current.color,
     enabled: Boolean = true,
     leading: ImageVector? = null,
     labelColor: Color? = null,
@@ -116,8 +104,8 @@ fun GlassChip(
     Row(
         modifier = modifier
             .then(
-                if (selected) Modifier.tintedGlass(GlassShapes.Pill, accent, 0.85f)
-                else Modifier.glassSurface(GlassShapes.Pill, GlassColors.Card),
+                if (selected) Modifier.tintWash(GlassShapes.Pill, 0.85f, color = accent)
+                else Modifier.clip(GlassShapes.Pill).hairline(GlassShapes.Pill),
             )
             .clickable(enabled = enabled, role = role, onClick = onClick)
             .heightIn(min = if (compact) 30.dp else 36.dp)
@@ -139,7 +127,7 @@ fun GlassChip(
     }
 }
 
-/** Primary (accent-tinted) or quiet (plain glass) action button. */
+/** Primary (tint-washed) or quiet (hairline) action button. */
 @Composable
 fun GlassButton(
     text: String,
@@ -147,7 +135,7 @@ fun GlassButton(
     modifier: Modifier = Modifier,
     primary: Boolean = false,
     enabled: Boolean = true,
-    accent: Color = GlassColors.Accent,
+    accent: Color = LocalGlassTint.current.color,
     leading: ImageVector? = null,
 ) {
     GlassChip(
@@ -166,7 +154,7 @@ fun GlassButton(
     )
 }
 
-/** Circular glass icon button (settings gear, close, etc.). */
+/** Circular hairline icon button (settings gear, close, etc.). Set [rim] = false for a ghost button. */
 @Composable
 fun GlassIconButton(
     icon: ImageVector,
@@ -181,7 +169,8 @@ fun GlassIconButton(
     Box(
         modifier = modifier
             .size(size)
-            .glassSurface(CircleShape, if (rim) GlassColors.Card else Color.Transparent, rim = rim)
+            .clip(CircleShape)
+            .then(if (rim) Modifier.hairline(CircleShape) else Modifier)
             .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {

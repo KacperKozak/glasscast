@@ -94,13 +94,14 @@ import dev.glasscast.app.core.LaunchableApp
 import dev.glasscast.app.core.icons.GestureSlot
 import dev.glasscast.app.core.icons.GridPreset
 import dev.glasscast.app.ui.theme.GlassColors
+import dev.glasscast.app.ui.theme.LocalGlassTint
 import dev.glasscast.app.ui.theme.GlassIconBadge
 import dev.glasscast.app.ui.theme.GlassIconButton
 import dev.glasscast.app.ui.theme.GlassPill
 import dev.glasscast.app.ui.theme.GlassShapes
 import dev.glasscast.app.ui.theme.glassSurface
 import dev.glasscast.app.ui.theme.searchGlass
-import dev.glasscast.app.ui.theme.tintedGlass
+import dev.glasscast.app.ui.theme.tintWash
 import kotlin.math.roundToInt
 
 @Composable
@@ -281,7 +282,7 @@ internal fun SearchOverlay(
                     val local = ghostRoot - overlayOrigin
                     IntOffset((local.x - 26.dp.toPx()).roundToInt(), (local.y - 22.dp.toPx()).roundToInt())
                 }.glassSurface(GlassShapes.Pill, GlassColors.GlassBase)
-                    .tintedGlass(GlassShapes.Pill, GlassColors.Accent)
+                    .tintWash(GlassShapes.Pill)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -290,7 +291,7 @@ internal fun SearchOverlay(
                     app.takeUnless(hasIconOverride)?.icon,
                     iconFor(app),
                     Modifier.size(16.dp),
-                    tint = GlassColors.Accent,
+                    tint = LocalGlassTint.current.color,
                 )
                 Text(
                     app.label, color = GlassColors.TextPrimary, fontSize = 12.sp,
@@ -331,13 +332,13 @@ private fun FolderDropDock(
                         Modifier.weight(1f).height(42.dp)
                             .onGloballyPositioned { onBounds(index, it.boundsInRoot()) }
                             .then(
-                                if (hovered == index) Modifier.tintedGlass(GlassShapes.Tile, GlassColors.Accent)
+                                if (hovered == index) Modifier.tintWash(GlassShapes.Tile)
                                 else Modifier.glassSurface(GlassShapes.Tile, GlassColors.Card),
                             )
                             .semantics { contentDescription = "Folder #${index + 1}" },
                         contentAlignment = Alignment.Center,
                     ) {
-                        val color = if (hovered == index) GlassColors.Accent else GlassColors.TextMuted
+                        val color = if (hovered == index) LocalGlassTint.current.color else GlassColors.TextMuted
                         if (icon == null) Text("·", color = color, fontSize = 20.sp)
                         else Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(19.dp))
                     }
@@ -366,7 +367,7 @@ internal fun GlassSearchField(
         Icon(
             PhosphorIcons.Regular.MagnifyingGlass,
             contentDescription = null,
-            tint = GlassColors.Accent,
+            tint = LocalGlassTint.current.color,
             modifier = Modifier.size(19.dp),
         )
         Spacer(Modifier.width(12.dp))
@@ -375,7 +376,7 @@ internal fun GlassSearchField(
             onValueChange = onQueryChange,
             singleLine = true,
             textStyle = TextStyle(color = GlassColors.TextPrimary, fontSize = 15.sp),
-            cursorBrush = SolidColor(GlassColors.Accent),
+            cursorBrush = SolidColor(LocalGlassTint.current.color),
             keyboardOptions = keyboardOptions,
             keyboardActions = keyboardActions,
             modifier = textModifier.weight(1f).semantics { contentDescription = label },
@@ -476,12 +477,12 @@ private fun ResultRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val (icon, tint) = when (result) {
-            is CastResult.Calculation -> PhosphorIcons.Regular.Calculator to GlassColors.Accent
+            is CastResult.Calculation -> PhosphorIcons.Regular.Calculator to LocalGlassTint.current.color
             is CastResult.AppMatch -> checkNotNull(appIcon) to GlassColors.TextPrimary
-            is CastResult.SnippetMatch -> PhosphorIcons.Regular.Lightning to GlassColors.AccentSecondary
-            is CastResult.ClipboardMatch -> PhosphorIcons.Regular.ClipboardText to GlassColors.AccentSecondary
+            is CastResult.SnippetMatch -> PhosphorIcons.Regular.Lightning to LocalGlassTint.current.color
+            is CastResult.ClipboardMatch -> PhosphorIcons.Regular.ClipboardText to LocalGlassTint.current.color
             is CastResult.SystemAction ->
-                (if (result.id.startsWith("ime")) PhosphorIcons.Regular.Keyboard else PhosphorIcons.Regular.Gear) to GlassColors.Accent
+                (if (result.id.startsWith("ime")) PhosphorIcons.Regular.Keyboard else PhosphorIcons.Regular.Gear) to LocalGlassTint.current.color
             is CastResult.WebSearch -> PhosphorIcons.Regular.Globe to GlassColors.TextMuted
         }
         if (appBitmap != null) {
@@ -495,7 +496,7 @@ private fun ResultRow(
                 is CastResult.Calculation -> {
                     Text(
                         text = "= ${result.answer}",
-                        color = GlassColors.Accent,
+                        color = LocalGlassTint.current.color,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Medium,
                         fontFamily = FontFamily.Monospace,

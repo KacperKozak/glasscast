@@ -42,9 +42,10 @@ import dev.glasscast.app.core.ClipItem
 import dev.glasscast.app.core.Snippet
 import dev.glasscast.app.ui.theme.GlassChip
 import dev.glasscast.app.ui.theme.GlassColors
+import dev.glasscast.app.ui.theme.LocalGlassTint
 import dev.glasscast.app.ui.theme.GlassShapes
 import dev.glasscast.app.ui.theme.glassSurface
-import dev.glasscast.app.ui.theme.tintedGlass
+import dev.glasscast.app.ui.theme.tintWash
 
 internal enum class ImePanelMode { NONE, CAST, CLIPBOARD, SNIPPETS, AI }
 
@@ -72,7 +73,7 @@ internal fun KeyOverlayStrip(overlay: KeyOverlayState) {
             Box(
                 modifier = Modifier
                     .then(
-                        if (selected) Modifier.tintedGlass(GlassShapes.Pill, GlassColors.Accent)
+                        if (selected) Modifier.tintWash(GlassShapes.Pill)
                         else Modifier.clip(GlassShapes.Pill),
                     )
                     .padding(horizontal = 11.dp, vertical = 4.dp),
@@ -80,7 +81,7 @@ internal fun KeyOverlayStrip(overlay: KeyOverlayState) {
             ) {
                 Text(
                     text = opt,
-                    color = if (selected) GlassColors.Accent else GlassColors.TextPrimary,
+                    color = if (selected) LocalGlassTint.current.color else GlassColors.TextPrimary,
                     fontSize = 16.sp,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                 )
@@ -103,20 +104,20 @@ internal fun KeyboardToolbar(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ToolbarChip("Cast", PhosphorIcons.Regular.Sparkle, ImePanelMode.CAST, GlassColors.Accent, panelMode, onToggle)
-        ToolbarChip("Clip", PhosphorIcons.Regular.ClipboardText, ImePanelMode.CLIPBOARD, GlassColors.AccentSecondary, panelMode, onToggle)
-        ToolbarChip("Snip", PhosphorIcons.Regular.Lightning, ImePanelMode.SNIPPETS, GlassColors.AccentSecondary, panelMode, onToggle)
-        ToolbarChip("AI", PhosphorIcons.Regular.MagicWand, ImePanelMode.AI, GlassColors.Accent, panelMode, onToggle)
+        ToolbarChip("Cast", PhosphorIcons.Regular.Sparkle, ImePanelMode.CAST, LocalGlassTint.current.color, panelMode, onToggle)
+        ToolbarChip("Clip", PhosphorIcons.Regular.ClipboardText, ImePanelMode.CLIPBOARD, LocalGlassTint.current.color, panelMode, onToggle)
+        ToolbarChip("Snip", PhosphorIcons.Regular.Lightning, ImePanelMode.SNIPPETS, LocalGlassTint.current.color, panelMode, onToggle)
+        ToolbarChip("AI", PhosphorIcons.Regular.MagicWand, ImePanelMode.AI, LocalGlassTint.current.color, panelMode, onToggle)
         Spacer(Modifier.weight(1f))
         if (statusLabel != null) {
             Text(
                 text = statusLabel,
-                color = GlassColors.Accent,
+                color = LocalGlassTint.current.color,
                 fontSize = 10.sp,
                 letterSpacing = 1.4.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier
-                    .tintedGlass(GlassShapes.Pill, GlassColors.Accent, 0.7f)
+                    .tintWash(GlassShapes.Pill, 0.7f)
                     .padding(horizontal = 10.dp, vertical = 4.dp),
             )
         }
@@ -164,7 +165,7 @@ internal fun CastPanel(
         ) {
             Text(
                 text = query.ifEmpty { "Type calc (25*4), clip, snippet, app…" },
-                color = if (query.isEmpty()) GlassColors.TextSubtle else GlassColors.Accent,
+                color = if (query.isEmpty()) GlassColors.TextSubtle else LocalGlassTint.current.color,
                 fontSize = 14.sp,
                 fontFamily = FontFamily.Monospace,
                 modifier = Modifier.weight(1f),
@@ -220,7 +221,7 @@ private fun InlineCastItem(result: CastResult, onClick: () -> Unit) {
     ) {
         Text(
             text = title,
-            color = if (isCalc) GlassColors.Accent else GlassColors.TextPrimary,
+            color = if (isCalc) LocalGlassTint.current.color else GlassColors.TextPrimary,
             fontSize = 13.sp,
             fontWeight = if (isCalc) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1,

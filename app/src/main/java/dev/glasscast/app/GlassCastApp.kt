@@ -10,6 +10,7 @@ import dev.glasscast.app.core.ai.AiSettingsStore
 import dev.glasscast.app.core.icons.AppIconMapper
 import dev.glasscast.app.core.icons.FavoritesStore
 import dev.glasscast.app.core.icons.GestureSlotsStore
+import dev.glasscast.app.core.settings.AppearanceStore
 
 class GlassCastApp : Application() {
     lateinit var appRepository: AppRepository
@@ -32,6 +33,8 @@ class GlassCastApp : Application() {
         private set
     lateinit var specialDataRepository: SpecialDataRepository
         private set
+    lateinit var appearanceStore: AppearanceStore
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -45,6 +48,7 @@ class GlassCastApp : Application() {
         favoritesStore = FavoritesStore(this)
         gestureSlotsStore = GestureSlotsStore(this)
         specialDataRepository = SpecialDataRepository(this)
+        appearanceStore = AppearanceStore(this)
     }
 
     companion object {

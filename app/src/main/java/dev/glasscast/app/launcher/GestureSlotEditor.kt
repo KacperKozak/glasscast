@@ -89,10 +89,11 @@ import dev.glasscast.app.core.icons.SlotDirection
 import dev.glasscast.app.core.icons.SpecialDirectionType
 import dev.glasscast.app.ui.theme.GlassChip
 import dev.glasscast.app.ui.theme.GlassColors
+import dev.glasscast.app.ui.theme.LocalGlassTint
 import dev.glasscast.app.ui.theme.GlassIconButton
 import dev.glasscast.app.ui.theme.GlassShapes
 import dev.glasscast.app.ui.theme.glassSurface
-import dev.glasscast.app.ui.theme.tintedGlass
+import dev.glasscast.app.ui.theme.tintWash
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -298,7 +299,7 @@ internal fun GestureSlotEditor(
                         modifier = Modifier
                             .size(38.dp)
                             .then(
-                                if (iconPicking) Modifier.tintedGlass(GlassShapes.Tile, GlassColors.AccentSecondary)
+                                if (iconPicking) Modifier.tintWash(GlassShapes.Tile)
                                 else Modifier.glassSurface(GlassShapes.Tile, GlassColors.Card),
                             )
                             .clickable {
@@ -310,7 +311,7 @@ internal fun GestureSlotEditor(
                         Icon(
                             imageVector = if (iconPicking) PhosphorIcons.Regular.ArrowLeft else (slotIcon ?: PhosphorIcons.Regular.Folder),
                             contentDescription = if (iconPicking) "Back to folder" else "Change folder icon",
-                            tint = if (iconPicking) GlassColors.AccentSecondary else GlassColors.TextPrimary,
+                            tint = if (iconPicking) LocalGlassTint.current.color else GlassColors.TextPrimary,
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -327,7 +328,7 @@ internal fun GestureSlotEditor(
                                 pendingApp != null -> "Drag ${pendingApp.label} into a direction or tap"
                                 else -> "Tap folders below to switch · drag to move"
                             },
-                            color = if (pendingApp != null && !iconPicking) GlassColors.Accent else GlassColors.TextMuted,
+                            color = if (pendingApp != null && !iconPicking) LocalGlassTint.current.color else GlassColors.TextMuted,
                             fontSize = 11.5.sp,
                         )
                     }
@@ -402,7 +403,7 @@ internal fun GestureSlotEditor(
                         label = "Special · ${specialDir.label}",
                         leading = directionIcon(specialDir),
                         selected = trayMode == EditorTrayMode.SPECIAL,
-                        accent = GlassColors.AccentSecondary,
+                        accent = LocalGlassTint.current.color,
                         compact = true,
                         onClick = {
                             if (selectedDir == SlotDirection.CENTER) selectedDir = SlotDirection.UP
@@ -437,7 +438,7 @@ internal fun GestureSlotEditor(
                             onValueChange = { searchQuery = it },
                             singleLine = true,
                             textStyle = TextStyle(color = GlassColors.TextPrimary, fontSize = 13.sp),
-                            cursorBrush = SolidColor(GlassColors.Accent),
+                            cursorBrush = SolidColor(LocalGlassTint.current.color),
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
@@ -485,7 +486,7 @@ internal fun GestureSlotEditor(
                                 modifier = Modifier
                                     .weight(1f)
                                     .then(
-                                        if (chosen) Modifier.tintedGlass(GlassShapes.Tile, GlassColors.AccentSecondary)
+                                        if (chosen) Modifier.tintWash(GlassShapes.Tile)
                                         else Modifier.glassSurface(GlassShapes.Tile, GlassColors.Card),
                                     )
                                     .clickable {
@@ -499,7 +500,7 @@ internal fun GestureSlotEditor(
                                 Icon(
                                     imageVector = specialDirectionIcon(special),
                                     contentDescription = special.label,
-                                    tint = if (chosen) GlassColors.AccentSecondary else GlassColors.TextPrimary,
+                                    tint = if (chosen) LocalGlassTint.current.color else GlassColors.TextPrimary,
                                     modifier = Modifier.size(22.dp),
                                 )
                                 Text(
@@ -536,7 +537,7 @@ internal fun GestureSlotEditor(
                                 modifier = Modifier
                                     .size(44.dp)
                                     .then(
-                                        if (isChosen) Modifier.tintedGlass(GlassShapes.Tile, GlassColors.AccentSecondary)
+                                        if (isChosen) Modifier.tintWash(GlassShapes.Tile)
                                         else Modifier.glassSurface(GlassShapes.Tile, GlassColors.Card),
                                     )
                                     .clickable {
@@ -549,7 +550,7 @@ internal fun GestureSlotEditor(
                                 Icon(
                                     imageVector = icon.vector,
                                     contentDescription = icon.label,
-                                    tint = if (isChosen) GlassColors.AccentSecondary else GlassColors.TextPrimary,
+                                    tint = if (isChosen) LocalGlassTint.current.color else GlassColors.TextPrimary,
                                     modifier = Modifier.size(20.dp),
                                 )
                             }
@@ -572,7 +573,7 @@ internal fun GestureSlotEditor(
                             (localOffset.y - halfH).roundToInt(),
                         )
                     }
-                    .tintedGlass(GlassShapes.Pill, GlassColors.Accent, 1.1f)
+                    .tintWash(GlassShapes.Pill, 1.1f)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -580,7 +581,7 @@ internal fun GestureSlotEditor(
                 LauncherAppIcon(
                     bitmap = active.bitmap,
                     fallback = active.icon,
-                    tint = GlassColors.Accent,
+                    tint = LocalGlassTint.current.color,
                     modifier = Modifier.size(18.dp),
                 )
                 Text(
@@ -612,8 +613,8 @@ private fun WireframeDropCell(
     onDragCancel: () -> Unit,
 ) {
     val surface = when {
-        isHovered -> Modifier.tintedGlass(GlassShapes.Tile, GlassColors.Accent, 1.15f)
-        isSelected -> Modifier.tintedGlass(GlassShapes.Tile, GlassColors.AccentSecondary, 0.7f)
+        isHovered -> Modifier.tintWash(GlassShapes.Tile, 1.15f)
+        isSelected -> Modifier.tintWash(GlassShapes.Tile, 0.7f)
         else -> Modifier
             .glassSurface(GlassShapes.Tile, GlassColors.Card)
             .border(
@@ -622,7 +623,7 @@ private fun WireframeDropCell(
                 shape = GlassShapes.Tile,
             )
     }
-    val tint = if (isHovered) GlassColors.Accent else GlassColors.TextPrimary
+    val tint = if (isHovered) LocalGlassTint.current.color else GlassColors.TextPrimary
     val isCenter = direction == SlotDirection.CENTER
     val centerApp = chain.firstOrNull()?.takeIf { isCenter }
 
@@ -632,7 +633,7 @@ private fun WireframeDropCell(
             .clickable(onClick = onTap)
             .padding(horizontal = 5.dp, vertical = 5.dp),
     ) {
-        val badgeColor = if (isHovered) GlassColors.Accent else GlassColors.TextMuted
+        val badgeColor = if (isHovered) LocalGlassTint.current.color else GlassColors.TextMuted
         Row(
             modifier = Modifier.align(Alignment.TopStart).padding(start = 3.dp, top = 1.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -670,7 +671,7 @@ private fun WireframeDropCell(
                     Icon(
                         imageVector = specialDirectionIcon(special),
                         contentDescription = special.label,
-                        tint = GlassColors.AccentSecondary,
+                        tint = LocalGlassTint.current.color,
                         modifier = Modifier.size(19.dp),
                     )
                     Text(

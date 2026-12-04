@@ -1,9 +1,15 @@
 package dev.glasscast.app.ui.theme
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -24,9 +30,8 @@ object GlassColors {
     val Gloss = Color(0x0AFFFFFF)
     val Border = Color(0x12FFFFFF)
 
-    // Accents
-    val Accent = Color(0xFF7CE8FF)
-    val AccentSecondary = Color(0xFFB8A4FF)
+    // Accents are user-configurable: read `LocalGlassTint.current.color`.
+    /** Error / destructive colour. Intentionally not tint-driven. */
     val Rose = Color(0xFFFF9EB1)
 
     // Text
@@ -42,14 +47,14 @@ object GlassColors {
     val KeyPressed = Color(0x33FFFFFF)
 }
 
-private val GlassColorScheme = darkColorScheme(
-    primary = GlassColors.Accent,
-    secondary = GlassColors.AccentSecondary,
+private fun glassColorScheme(accent: Color) = darkColorScheme(
+    primary = accent,
+    secondary = accent,
     error = GlassColors.Rose,
     background = Color.Transparent,
     surface = GlassColors.Panel,
     onPrimary = Color(0xFF061018),
-    onSecondary = Color(0xFF0E081F),
+    onSecondary = Color(0xFF061018),
     onBackground = GlassColors.TextPrimary,
     onSurface = GlassColors.TextPrimary,
     onSurfaceVariant = GlassColors.TextMuted,
@@ -64,11 +69,34 @@ private val GlassTypography = Typography().run {
     )
 }
 
+/** Large, airy editorial headline (clock, sheet titles). */
+val DisplayEditorial = TextStyle(
+    fontWeight = FontWeight.ExtraLight,
+    fontSize = 34.sp,
+    letterSpacing = (-0.5).sp,
+)
+
+/** Editorial display style, exposed alongside the Material typography. */
+@Suppress("UnusedReceiverParameter")
+val Typography.displayEditorial: TextStyle get() = DisplayEditorial
+
 @Composable
-fun GlassCastTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = GlassColorScheme,
-        typography = GlassTypography,
-        content = content,
+fun GlassCastTheme(
+    tint: GlassTint = TintPalette.Glacier,
+    content: @Composable () -> Unit,
+) {
+    val animated by animateColorAsState(
+        targetValue = tint.color,
+        animationSpec = tween(420, easing = FastOutSlowInEasing),
+        label = "glassTint",
     )
+    val animatedTint = tint.copy(color = animated)
+    val colorScheme = remember(animated) { glassColorScheme(animated) }
+    CompositionLocalProvider(LocalGlassTint provides animatedTint) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = GlassTypography,
+            content = content,
+        )
+    }
 }

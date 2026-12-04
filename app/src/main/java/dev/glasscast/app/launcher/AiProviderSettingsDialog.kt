@@ -41,6 +41,7 @@ import dev.glasscast.app.core.icons.GridPreset
 import dev.glasscast.app.ui.theme.GlassButton
 import dev.glasscast.app.ui.theme.GlassChip
 import dev.glasscast.app.ui.theme.GlassColors
+import dev.glasscast.app.ui.theme.LocalGlassTint
 import dev.glasscast.app.ui.theme.GlassIconButton
 import dev.glasscast.app.ui.theme.GlassSectionLabel
 import dev.glasscast.app.ui.theme.GlassShapes
@@ -77,10 +78,10 @@ internal fun AiProviderSettingsDialog(
         focusedIndicatorColor = Color.Transparent,
         unfocusedIndicatorColor = Color.Transparent,
         errorIndicatorColor = Color.Transparent,
-        focusedLabelColor = GlassColors.Accent,
+        focusedLabelColor = LocalGlassTint.current.color,
         unfocusedLabelColor = GlassColors.TextMuted,
         errorLabelColor = GlassColors.Rose,
-        cursorColor = GlassColors.Accent,
+        cursorColor = LocalGlassTint.current.color,
     )
     val fieldShape = GlassShapes.Tile
 

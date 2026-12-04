@@ -23,6 +23,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.lifecycleScope
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import dev.glasscast.app.GlassCastApp
 import dev.glasscast.app.core.FavoriteContact
 import dev.glasscast.app.core.UpcomingEvent
@@ -49,7 +51,8 @@ class LauncherActivity : ComponentActivity() {
         val app = GlassCastApp.instance
 
         setContent {
-            GlassCastTheme {
+            val tint by app.appearanceStore.tint.collectAsState()
+            GlassCastTheme(tint = tint) {
                 LauncherScreen(
                     appRepository = app.appRepository,
                     clipboardStore = app.clipboardStore,

@@ -42,11 +42,12 @@ import dev.glasscast.app.core.icons.PhosphorCatalog
 import dev.glasscast.app.core.icons.PhosphorIcon
 import dev.glasscast.app.ui.theme.GlassChip
 import dev.glasscast.app.ui.theme.GlassColors
+import dev.glasscast.app.ui.theme.LocalGlassTint
 import dev.glasscast.app.ui.theme.GlassIconBadge
 import dev.glasscast.app.ui.theme.GlassIconButton
 import dev.glasscast.app.ui.theme.GlassSectionLabel
 import dev.glasscast.app.ui.theme.GlassShapes
-import dev.glasscast.app.ui.theme.tintedGlass
+import dev.glasscast.app.ui.theme.tintWash
 
 @Composable
 internal fun AppOptionsSheet(
@@ -79,7 +80,7 @@ internal fun AppOptionsSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                GlassIconBadge(selectedIcon.vector, GlassColors.Accent, size = 46.dp, iconSize = 24.dp)
+                GlassIconBadge(selectedIcon.vector, LocalGlassTint.current.color, size = 46.dp, iconSize = 24.dp)
                 Column(Modifier.weight(1f)) {
                     Text(
                         app.label,
@@ -138,7 +139,7 @@ internal fun AppOptionsSheet(
                             modifier = Modifier
                                 .heightIn(min = 60.dp)
                                 .then(
-                                    if (selected) Modifier.tintedGlass(GlassShapes.Tile, GlassColors.Accent)
+                                    if (selected) Modifier.tintWash(GlassShapes.Tile)
                                     else Modifier.clip(GlassShapes.Tile),
                                 )
                                 .selectable(selected, role = Role.RadioButton, onClick = { onChooseIcon(icon.id) })
@@ -149,12 +150,12 @@ internal fun AppOptionsSheet(
                             Icon(
                                 icon.vector,
                                 contentDescription = null,
-                                tint = if (selected) GlassColors.Accent else GlassColors.TextPrimary,
+                                tint = if (selected) LocalGlassTint.current.color else GlassColors.TextPrimary,
                                 modifier = Modifier.size(24.dp),
                             )
                             Text(
                                 icon.label,
-                                color = if (selected) GlassColors.Accent else GlassColors.TextMuted,
+                                color = if (selected) LocalGlassTint.current.color else GlassColors.TextMuted,
                                 fontSize = 10.sp,
                                 lineHeight = 12.sp,
                                 textAlign = TextAlign.Center,

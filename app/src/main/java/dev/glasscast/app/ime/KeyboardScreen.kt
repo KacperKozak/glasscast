@@ -37,6 +37,7 @@ import dev.glasscast.app.core.SnippetStore
 import dev.glasscast.app.core.ai.AiProvider
 import dev.glasscast.app.core.ai.WordDiff
 import dev.glasscast.app.ui.theme.GlassColors
+import dev.glasscast.app.ui.theme.LocalGlassTint
 import kotlinx.coroutines.launch
 
 private val QWERTY_ROWS = listOf(
@@ -333,13 +334,13 @@ internal fun KeyboardScreen(
             KeyRow {
                 ActionKey(
                     modifier = Modifier.weight(1.45f).height(KeyHeight),
-                    bgColor = if (shifted) GlassColors.Accent.copy(alpha = 0.22f) else GlassColors.KeyActionBg,
+                    bgColor = if (shifted) LocalGlassTint.current.color.copy(alpha = 0.22f) else GlassColors.KeyActionBg,
                     onClick = { shifted = !shifted },
                 ) {
                     KeyIcon(
                         PhosphorIcons.Regular.ArrowFatUp,
                         "Shift",
-                        tint = if (shifted) GlassColors.Accent else GlassColors.TextPrimary.copy(alpha = 0.86f),
+                        tint = if (shifted) LocalGlassTint.current.color else GlassColors.TextPrimary.copy(alpha = 0.86f),
                     )
                 }
 

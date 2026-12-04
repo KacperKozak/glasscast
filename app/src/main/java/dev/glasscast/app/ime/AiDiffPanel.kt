@@ -39,6 +39,7 @@ import com.adamglin.phosphoricons.regular.PencilSimple
 import dev.glasscast.app.core.ai.DiffSegment
 import dev.glasscast.app.ui.theme.GlassChip
 import dev.glasscast.app.ui.theme.GlassColors
+import dev.glasscast.app.ui.theme.LocalGlassTint
 import dev.glasscast.app.ui.theme.GlassShapes
 import dev.glasscast.app.ui.theme.glassSurface
 
@@ -146,7 +147,7 @@ private fun AiActionRow(loading: Boolean, onRunAction: (AiAction) -> Unit) {
 @Composable
 private fun AiSpinner(size: Dp) {
     CircularProgressIndicator(
-        color = GlassColors.Accent,
+        color = LocalGlassTint.current.color,
         trackColor = GlassColors.Card,
         strokeWidth = 2.dp,
         modifier = Modifier.size(size),
@@ -178,7 +179,7 @@ private fun AiDiffCard(
         ) {
             Text(
                 text = session.actionLabel,
-                color = GlassColors.Accent,
+                color = LocalGlassTint.current.color,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -215,7 +216,7 @@ private fun AiDiffCard(
                 onClick = onToggleReprompt,
                 compact = true,
                 selected = session.repromptMode,
-                accent = GlassColors.AccentSecondary,
+                accent = LocalGlassTint.current.color,
                 leading = PhosphorIcons.Regular.PencilSimple,
             )
             Spacer(Modifier.weight(1f))
@@ -253,7 +254,7 @@ private fun DiffTokens(segments: List<DiffSegment>, onToggleHunk: (Int) -> Unit)
                         fontSize = 14.sp,
                     )
                     is DiffSegment.Change -> {
-                        val tint = if (seg.accepted) GlassColors.Accent else GlassColors.Rose
+                        val tint = if (seg.accepted) LocalGlassTint.current.color else GlassColors.Rose
                         val displayText = if (seg.accepted) {
                             seg.replacement.ifEmpty { "∅" }
                         } else {
@@ -302,14 +303,14 @@ private fun RepromptBar(input: String, loading: Boolean, onSend: () -> Unit) {
             modifier = Modifier
                 .size(30.dp)
                 .clip(GlassShapes.Pill)
-                .background(GlassColors.Accent.copy(alpha = 0.14f))
+                .background(LocalGlassTint.current.color.copy(alpha = 0.14f))
                 .clickable(enabled = !loading) { onSend() },
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = PhosphorIcons.Regular.PaperPlaneRight,
                 contentDescription = "Send re-prompt",
-                tint = GlassColors.Accent,
+                tint = LocalGlassTint.current.color,
                 modifier = Modifier.size(15.dp),
             )
         }

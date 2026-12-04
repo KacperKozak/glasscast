@@ -22,12 +22,12 @@ enum class GridPreset(val id: String, val label: String, val rows: Int, val colu
     }
 }
 
-enum class SlotDirection(val key: String, val symbol: String, val label: String) {
-    CENTER("center", "◉", "Tap"),
-    LEFT("left", "←", "Left"),
-    RIGHT("right", "→", "Right"),
-    UP("up", "↑", "Up"),
-    DOWN("down", "↓", "Down"),
+enum class SlotDirection(val key: String, val label: String) {
+    CENTER("center", "Tap"),
+    LEFT("left", "Left"),
+    RIGHT("right", "Right"),
+    UP("up", "Up"),
+    DOWN("down", "Down"),
     ;
 
     val maxApps: Int get() = if (this == CENTER) 1 else 5

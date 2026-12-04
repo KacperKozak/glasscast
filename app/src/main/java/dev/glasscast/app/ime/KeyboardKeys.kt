@@ -48,9 +48,10 @@ import com.adamglin.phosphoricons.Regular
 import com.adamglin.phosphoricons.regular.ArrowElbowDownLeft
 import com.adamglin.phosphoricons.regular.Backspace
 import dev.glasscast.app.ui.theme.GlassColors
+import dev.glasscast.app.ui.theme.LocalGlassTint
 import dev.glasscast.app.ui.theme.GlassShapes
 import dev.glasscast.app.ui.theme.keyFace
-import dev.glasscast.app.ui.theme.tintedGlass
+import dev.glasscast.app.ui.theme.tintWash
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -75,6 +76,7 @@ internal fun Modifier.keyCap(pressed: Boolean, fill: Color): Modifier {
         animationSpec = tween(if (pressed) 50 else 160),
         label = "Key lift",
     )
+    val accent = LocalGlassTint.current.color
     // Draw-only lift: unlike graphicsLayer scaling, this never alters pointer coordinates,
     // so swipe/drag thresholds in the gesture keys stay exactly as specified.
     return this
@@ -82,7 +84,7 @@ internal fun Modifier.keyCap(pressed: Boolean, fill: Color): Modifier {
             if (lift > 0f) {
                 val spread = 3.dp.toPx()
                 drawRoundRect(
-                    color = GlassColors.Accent.copy(alpha = 0.14f * lift),
+                    color = accent.copy(alpha = 0.14f * lift),
                     topLeft = Offset(-spread, -spread),
                     size = Size(size.width + spread * 2, size.height + spread * 2),
                     cornerRadius = CornerRadius(12.dp.toPx() + spread),
@@ -156,11 +158,11 @@ internal fun EnterKey(modifier: Modifier = Modifier, onClick: () -> Unit) {
     Box(
         modifier = modifier
             .keyCap(pressed, Color.Transparent)
-            .tintedGlass(GlassShapes.Key, GlassColors.Accent, 0.8f)
+            .tintWash(GlassShapes.Key, 0.8f)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        KeyIcon(PhosphorIcons.Regular.ArrowElbowDownLeft, "Enter", tint = GlassColors.Accent)
+        KeyIcon(PhosphorIcons.Regular.ArrowElbowDownLeft, "Enter", tint = LocalGlassTint.current.color)
     }
 }
 
@@ -331,7 +333,7 @@ internal fun GestureKeyCap(
         if (spec.hint != null) {
             Text(
                 text = spec.hint,
-                color = GlassColors.AccentSecondary.copy(alpha = 0.55f),
+                color = LocalGlassTint.current.color.copy(alpha = 0.55f),
                 fontSize = 9.sp,
                 lineHeight = 10.sp,
                 modifier = Modifier

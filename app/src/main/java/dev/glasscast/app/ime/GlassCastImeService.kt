@@ -19,6 +19,8 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import dev.glasscast.app.GlassCastApp
 import dev.glasscast.app.ui.theme.GlassCastTheme
 
@@ -196,7 +198,8 @@ class GlassCastImeService :
             setViewTreeViewModelStoreOwner(this@GlassCastImeService)
             setViewTreeSavedStateRegistryOwner(this@GlassCastImeService)
             setContent {
-                GlassCastTheme {
+                val tint by app.appearanceStore.tint.collectAsState()
+                GlassCastTheme(tint = tint) {
                     KeyboardScreen(
                         appRepository = app.appRepository,
                         clipboardStore = app.clipboardStore,

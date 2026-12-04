@@ -103,12 +103,13 @@ import dev.glasscast.app.core.icons.SlotDirection
 import dev.glasscast.app.core.icons.SpecialDirectionType
 import dev.glasscast.app.ui.theme.GlassChip
 import dev.glasscast.app.ui.theme.GlassColors
+import dev.glasscast.app.ui.theme.LocalGlassTint
 import dev.glasscast.app.ui.theme.GlassIconButton
 import dev.glasscast.app.ui.theme.GlassPill
 import dev.glasscast.app.ui.theme.GlassSectionLabel
 import dev.glasscast.app.ui.theme.GlassShapes
 import dev.glasscast.app.ui.theme.glassSurface
-import dev.glasscast.app.ui.theme.tintedGlass
+import dev.glasscast.app.ui.theme.tintWash
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
@@ -664,9 +665,7 @@ private fun HomeCalendar(
     }
 }
 
-private fun Modifier.todayDayBadge(): Modifier = this
-    .background(GlassColors.Accent.copy(alpha = 0.09f), GlassShapes.Pill)
-    .border(1.dp, Color.White.copy(alpha = 0.22f), GlassShapes.Pill)
+private fun Modifier.todayDayBadge(): Modifier = tintWash(GlassShapes.Pill, 0.9f)
 
 @Composable
 private fun CalendarEventDots(colors: List<Int>, alpha: Float = 1f) {
@@ -826,18 +825,6 @@ private fun FullMonthGrid(
     }
 }
 
-/** Soft halo drawn behind the today pill. */
-private fun Modifier.luminousGlow(): Modifier = drawBehind {
-    drawCircle(
-        brush = Brush.radialGradient(
-            listOf(GlassColors.Accent.copy(alpha = 0.20f), GlassColors.Accent.copy(alpha = 0f)),
-            center = center,
-            radius = size.maxDimension * 0.85f,
-        ),
-        radius = size.maxDimension * 0.85f,
-    )
-}
-
 private data class SlotAim(val direction: SlotDirection, val stepIndex: Int)
 
 private data class SlotDrag(val slotIndex: Int, val centerInRoot: Offset, val aim: SlotAim?)
@@ -899,10 +886,10 @@ private fun GestureSlotsCluster(
                         if (isEditing) {
                             var tileOrigin by remember { mutableStateOf(Offset.Zero) }
                             val cellDecoration = when {
-                                isHoveredSwap -> Modifier.tintedGlass(GlassShapes.Tile, GlassColors.Accent, 1.15f)
+                                isHoveredSwap -> Modifier.tintWash(GlassShapes.Tile, 1.15f)
                                 isSelectedEdit -> Modifier
-                                    .tintedGlass(GlassShapes.Tile, GlassColors.Accent, 0.75f)
-                                    .border(1.5.dp, GlassColors.Accent.copy(alpha = 0.85f), GlassShapes.Tile)
+                                    .tintWash(GlassShapes.Tile, 0.75f)
+                                    .border(1.5.dp, LocalGlassTint.current.color.copy(alpha = 0.85f), GlassShapes.Tile)
                                 else -> Modifier.border(1.dp, Color.White.copy(alpha = 0.12f), GlassShapes.Tile)
                             }
                             Box(
@@ -961,7 +948,7 @@ private fun GestureSlotsCluster(
                                     Box(
                                         Modifier.size(8.dp)
                                             .background(
-                                                if (isSelectedEdit) GlassColors.Accent else GlassColors.TextPrimary.copy(alpha = 0.34f),
+                                                if (isSelectedEdit) LocalGlassTint.current.color else GlassColors.TextPrimary.copy(alpha = 0.34f),
                                                 CircleShape,
                                             ),
                                     )
@@ -970,7 +957,7 @@ private fun GestureSlotsCluster(
                                         bitmap = resolvedBitmap,
                                         fallback = resolvedIcon,
                                         modifier = Modifier.size(if (isFolder) iconSize * 0.78f else iconSize),
-                                        tint = if (isSelectedEdit) GlassColors.Accent else GlassColors.TextPrimary,
+                                        tint = if (isSelectedEdit) LocalGlassTint.current.color else GlassColors.TextPrimary,
                                     )
                                 }
                             }
@@ -1031,17 +1018,17 @@ private fun GestureSlotsCluster(
                         )
                     }
                     .size(cellSize)
-                    .tintedGlass(GlassShapes.Tile, GlassColors.Accent, 1.15f),
+                    .tintWash(GlassShapes.Tile, 1.15f),
                 contentAlignment = Alignment.Center,
             ) {
                 if (draggedSlot.isEmpty && draggedSlot.iconId == null) {
-                    Box(Modifier.size(8.dp).background(GlassColors.Accent, CircleShape))
+                    Box(Modifier.size(8.dp).background(LocalGlassTint.current.color, CircleShape))
                 } else {
                     LauncherAppIcon(
                         bitmap = ghostBitmap,
                         fallback = ghostIcon,
                         modifier = Modifier.size(if (isFolder) iconSize * 0.78f else iconSize),
-                        tint = GlassColors.Accent,
+                        tint = LocalGlassTint.current.color,
                     )
                 }
             }
@@ -1325,6 +1312,7 @@ private fun GestureSlotTile(
         contentAlignment = Alignment.Center,
     ) {
         val pulse = launchPulse.value
+        val accent = LocalGlassTint.current.color
         val activeScale = when {
             pulse > 0f -> 1f + 0.16f * (1f - pulse)
             pullOffset != Offset.Zero -> 1.07f
@@ -1337,11 +1325,11 @@ private fun GestureSlotTile(
                         val ringRadius = size.maxDimension * (0.48f + 0.44f * pulse)
                         val alpha = (1f - pulse) * 0.65f
                         drawCircle(
-                            color = GlassColors.Accent.copy(alpha = alpha * 0.28f),
+                            color = accent.copy(alpha = alpha * 0.28f),
                             radius = ringRadius,
                         )
                         drawCircle(
-                            color = GlassColors.Accent.copy(alpha = alpha),
+                            color = accent.copy(alpha = alpha),
                             radius = ringRadius,
                             style = Stroke(width = 2.dp.toPx()),
                         )
@@ -1487,9 +1475,8 @@ private fun DirectionalPreview(
                             scaleX = itemScale
                             scaleY = itemScale
                         }
-                        .then(if (active) Modifier.luminousGlow() else Modifier)
                         .glassSurface(GlassShapes.Pill, GlassColors.GlassBase.copy(alpha = 0.93f))
-                        .then(if (active) Modifier.tintedGlass(GlassShapes.Pill, GlassColors.Accent) else Modifier),
+                        .then(if (active) Modifier.tintWash(GlassShapes.Pill) else Modifier),
                     contentAlignment = Alignment.Center,
                 ) {
                     when {
@@ -1503,7 +1490,7 @@ private fun DirectionalPreview(
                         item.badgeText != null -> {
                             Text(
                                 text = item.badgeText,
-                                color = if (active) GlassColors.Accent else GlassColors.TextPrimary,
+                                color = if (active) LocalGlassTint.current.color else GlassColors.TextPrimary,
                                 fontSize = if (item.badgeText.length <= 2) 14.sp else 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
@@ -1515,7 +1502,7 @@ private fun DirectionalPreview(
                                 item.icon,
                                 modifier = Modifier.size(if (item.bitmap == null) 26.dp else 36.dp),
                                 label = item.label,
-                                tint = if (active) GlassColors.Accent else GlassColors.TextPrimary,
+                                tint = if (active) LocalGlassTint.current.color else GlassColors.TextPrimary,
                             )
                         }
                     }
@@ -1527,7 +1514,7 @@ private fun DirectionalPreview(
                     modifier = Modifier.widthIn(max = 170.dp)
                         .graphicsLayer { alpha = bloomProgress }
                         .glassSurface(GlassShapes.Pill, GlassColors.GlassBase.copy(alpha = 0.96f))
-                        .tintedGlass(GlassShapes.Pill, GlassColors.Accent)
+                        .tintWash(GlassShapes.Pill)
                         .padding(horizontal = 12.dp, vertical = 5.dp),
                     color = GlassColors.TextPrimary,
                     fontSize = 12.5.sp,
