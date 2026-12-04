@@ -113,9 +113,11 @@ fun LauncherScreen(
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
     val searchProgress = remember { Animatable(0f).apply { updateBounds(0f, 1f) } }
+    val notifyProgress = remember { Animatable(0f).apply { updateBounds(0f, 1f) } }
     val searchVisible by remember { derivedStateOf { searchProgress.value > 0.01f } }
     val scope = rememberCoroutineScope()
     var searchMotion by remember { mutableStateOf<Job?>(null) }
+    var notifyMotion by remember { mutableStateOf<Job?>(null) }
     var searchOpen by remember { mutableStateOf(false) }
     val resultListState = rememberLazyListState()
     var resultListBounds by remember { mutableStateOf<ComposeRect?>(null) }
@@ -151,10 +153,22 @@ fun LauncherScreen(
         keyboard?.hide()
     }
 
+    fun resetNotifyPull() {
+        notifyMotion?.cancel()
+        notifyMotion = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            notifyProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
+            )
+        }
+    }
+
     val blurCallback by rememberUpdatedState(onBlurProgressChanged)
     val blurForModal by rememberUpdatedState(modalOpen)
-    LaunchedEffect(searchProgress) {
-        snapshotFlow { if (blurForModal) 1f else searchProgress.value }.collect { blurCallback(it) }
+    LaunchedEffect(searchProgress, notifyProgress) {
+        snapshotFlow {
+            if (blurForModal) 1f else maxOf(searchProgress.value, notifyProgress.value * 0.35f)
+        }.collect { blurCallback(it) }
     }
 
     fun closeModal() {
@@ -276,8 +290,7 @@ fun LauncherScreen(
     Box(
         Modifier.fillMaxSize().pointerInput(searchProgress) {
             val dragRangePx = 260.dp.toPx()
-            val notifyTriggerPx = 44.dp.toPx()
-            val notifyFlickMinPx = 22.dp.toPx()
+            val notifyDragRangePx = 150.dp.toPx()
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                 val mode = swipeMode() ?: return@awaitEachGesture
@@ -288,6 +301,7 @@ fun LauncherScreen(
                 val tracker = VelocityTracker()
                 tracker.addPointerInputChange(down)
                 var progress = searchProgress.value
+                var notifyPull = notifyProgress.value
                 var lastY = down.position.y
                 var lastSampleTime = down.uptimeMillis
                 var lastMotionTime = down.uptimeMillis
@@ -304,15 +318,18 @@ fun LauncherScreen(
                         if (!change.pressed) {
                             if (pullingNotifications) {
                                 change.consume()
-                                val displacementY = change.position.y - down.position.y
+                                released = true
                                 val velocityY = if (change.uptimeMillis - lastMotionTime <= 40L) {
-                                    tracker.calculateVelocity().y
+                                    val estimate = tracker.calculateVelocity().y
+                                    if (estimate * lastMotionVelocity > 0f) estimate else lastMotionVelocity
                                 } else {
                                     0f
                                 }
-                                if (displacementY >= notifyFlickMinPx && velocityY > 350f) {
-                                    expandNotificationsCallback()
-                                }
+                                val shouldExpand = velocityY >= -250f && (
+                                    notifyPull >= 0.55f || (velocityY > 550f && notifyPull >= 0.25f)
+                                )
+                                if (shouldExpand) expandNotificationsCallback()
+                                resetNotifyPull()
                             } else if (dragging) {
                                 change.consume()
                                 released = true
@@ -346,7 +363,10 @@ fun LauncherScreen(
                             ) break
                             if (abs(displacement.y) > viewConfiguration.touchSlop) {
                                 if (mode == SearchSwipe.OPEN && displacement.y > 0f) {
+                                    notifyMotion?.cancel()
+                                    notifyPull = notifyProgress.value
                                     pullingNotifications = true
+                                    lastY += viewConfiguration.touchSlop
                                 } else if ((displacement.y < 0f) != (mode == SearchSwipe.OPEN)) {
                                     break
                                 } else {
@@ -364,10 +384,11 @@ fun LauncherScreen(
 
                         if (pullingNotifications) {
                             change.consume()
-                            val displacementY = change.position.y - down.position.y
-                            if (displacementY >= notifyTriggerPx) {
-                                expandNotificationsCallback()
-                                break
+                            notifyPull = (notifyPull + (change.position.y - lastY) / notifyDragRangePx).coerceIn(0f, 1f)
+                            lastY = change.position.y
+                            val next = notifyPull
+                            notifyMotion = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                notifyProgress.snapTo(next)
                             }
                         } else if (dragging) {
                             change.consume()
@@ -385,6 +406,7 @@ fun LauncherScreen(
                     }
                 } finally {
                     if (dragging && !released) settleSearch(open = mode == SearchSwipe.CLOSE)
+                    if (pullingNotifications && !released) resetNotifyPull()
                 }
             }
         },
@@ -412,9 +434,11 @@ fun LauncherScreen(
                 // Keep recording the Home layer for Haze while fading its direct draw.
                 .graphicsLayer {
                     val progress = searchProgress.value
-                    alpha = 1f - progress
-                    scaleX = 1f - 0.04f * progress
+                    val notify = notifyProgress.value
+                    alpha = (1f - progress) * (1f - 0.12f * notify)
+                    scaleX = 1f - 0.04f * progress - 0.045f * notify
                     scaleY = scaleX
+                    translationY = notify * 18.dp.toPx()
                 }
                 .hazeSource(homeHaze)
                 .then(
