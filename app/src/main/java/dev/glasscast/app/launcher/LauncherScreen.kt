@@ -257,13 +257,25 @@ fun LauncherScreen(
                     }
                 },
                 onDismissEdit = ::closeModal,
-                inlineEditorContent = controller.editingSlotIndex?.let { index ->
-                    {
-                        LauncherFolderEditor(
-                            index, slots, appsByPackage, icons, controller.pendingDropApp, gestureSlotsStore,
-                            homeHaze, onRequestSpecialPermission, onDismiss = ::closeModal,
-                        )
-                    }
+                editVisible = controller.editVisible,
+                inlineEditorContent = {
+                    LauncherFolderEditor(
+                        index = controller.shownEditSlotIndex,
+                        slots = slots,
+                        appsByPackage = appsByPackage,
+                        icons = icons,
+                        pendingApp = controller.shownPendingApp,
+                        gestureSlotsStore = gestureSlotsStore,
+                        hasSpecialPermission = { type ->
+                            when (type) {
+                                SpecialDirectionType.FAVORITE_CONTACTS -> specialDataRepository.hasContactsPermission()
+                                SpecialDirectionType.UPCOMING_EVENTS -> specialDataRepository.hasCalendarPermission()
+                                SpecialDirectionType.RECENT_CLIPBOARD -> true
+                            }
+                        },
+                        onRequestSpecialPermission = onRequestSpecialPermission,
+                        onDismiss = ::closeModal,
+                    )
                 },
                 onLaunch = { app, bounds ->
                     if (iconBounds.noteLaunch(app.packageName, bounds)) publishIconBounds()

@@ -17,8 +17,6 @@ import androidx.compose.ui.unit.sp
 import com.adamglin.PhosphorIcons
 import com.adamglin.phosphoricons.Regular
 import com.adamglin.phosphoricons.regular.MagnifyingGlass
-import dev.glasscast.app.core.icons.GridPreset
-import dev.glasscast.app.ui.theme.GlassChip
 import dev.glasscast.app.ui.theme.GlassColors
 import dev.glasscast.app.ui.theme.GlassShapes
 
@@ -46,26 +44,5 @@ internal fun HomeSearchHint(onOpenSearch: () -> Unit, modifier: Modifier = Modif
             fontWeight = FontWeight.Light,
             letterSpacing = 0.4.sp,
         )
-    }
-}
-
-/** Grid preset chips that replace the search hint while editing folders. */
-@Composable
-internal fun InlineGridPresetRow(
-    selected: GridPreset,
-    onSelect: (GridPreset) -> Unit,
-) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        GridPreset.entries.forEach { preset ->
-            GlassChip(
-                label = preset.label,
-                selected = preset == selected,
-                compact = true,
-                onClick = { onSelect(preset) },
-            )
-        }
     }
 }

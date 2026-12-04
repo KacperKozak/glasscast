@@ -2,7 +2,6 @@ package dev.glasscast.app.launcher.home.slots
 
 import android.graphics.Rect
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -14,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -25,7 +25,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect as ComposeRect
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -51,6 +50,8 @@ import dev.glasscast.app.ui.theme.GlassColors
 import dev.glasscast.app.ui.theme.GlassShapes
 import dev.glasscast.app.ui.theme.LauncherAppIcon
 import dev.glasscast.app.ui.theme.LocalGlassTint
+import dev.glasscast.app.ui.theme.Motion
+import dev.glasscast.app.ui.theme.hairline
 import dev.glasscast.app.ui.theme.tintWash
 import kotlin.math.roundToInt
 
@@ -98,129 +99,144 @@ internal fun GestureSlotsCluster(
         val gap = 14.dp
         val cellSize = ((clusterWidth - gap * (columns - 1)) / columns).coerceIn(46.dp, 64.dp)
         val iconSize = (cellSize * 0.68f).coerceIn(30.dp, 46.dp)
-        Column(gridModifier, verticalArrangement = Arrangement.spacedBy(gap)) {
-            repeat(gridPreset.rows) { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                    repeat(columns) { column ->
-                        val index = row * columns + column
-                        val slot = slots.getOrNull(index) ?: GestureSlot(index)
-                        val isSelectedEdit = editingSlotIndex == index
-                        val isHoveredSwap = hoveredSwapIndex == index && draggingSlotIndex != null && draggingSlotIndex != index
-                        val isBeingDragged = draggingSlotIndex == index
-                        val primary = slot.primaryPackage?.let(appsByPackage::get)
-                        val isFolder = slot.hasDirectionalApps() || slot.iconId != null
-                        val resolvedIcon = slotIconFor(slot) ?: if (isFolder) PhosphorIcons.Regular.Folder
-                            else primary?.let(iconFor) ?: PhosphorIcons.Regular.Folder
-                        val resolvedBitmap = if (isFolder) null else primary?.icon
+        Box(gridModifier) {
+            val selected = editingSlotIndex
+            if (selected != null && selected < gridPreset.slotCount) {
+                // One selection pill that glides between folders as the edited one changes.
+                val pillCol by animateFloatAsState((selected % columns).toFloat(), Motion.Snappy, label = "editPillX")
+                val pillRow by animateFloatAsState((selected / columns).toFloat(), Motion.Snappy, label = "editPillY")
+                Box(
+                    Modifier
+                        .offset {
+                            val pitch = (cellSize + gap).toPx()
+                            IntOffset((pillCol * pitch).roundToInt(), (pillRow * pitch).roundToInt())
+                        }
+                        .size(cellSize)
+                        .tintWash(GlassShapes.Tile, 0.9f),
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+                repeat(gridPreset.rows) { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                        repeat(columns) { column ->
+                            val index = row * columns + column
+                            val slot = slots.getOrNull(index) ?: GestureSlot(index)
+                            val isSelectedEdit = editingSlotIndex == index
+                            val isHoveredSwap = hoveredSwapIndex == index && draggingSlotIndex != null && draggingSlotIndex != index
+                            val isBeingDragged = draggingSlotIndex == index
+                            val primary = slot.primaryPackage?.let(appsByPackage::get)
+                            val isFolder = slot.hasDirectionalApps() || slot.iconId != null
+                            val resolvedIcon = slotIconFor(slot) ?: if (isFolder) PhosphorIcons.Regular.Folder
+                                else primary?.let(iconFor) ?: PhosphorIcons.Regular.Folder
+                            val resolvedBitmap = if (isFolder) null else primary?.icon
 
-                        if (isEditing) {
-                            var tileOrigin by remember { mutableStateOf(Offset.Zero) }
-                            val cellDecoration = when {
-                                isHoveredSwap -> Modifier.tintWash(GlassShapes.Tile, 1.15f)
-                                isSelectedEdit -> Modifier
-                                    .tintWash(GlassShapes.Tile, 0.75f)
-                                    .border(1.5.dp, LocalGlassTint.current.color.copy(alpha = 0.85f), GlassShapes.Tile)
-                                else -> Modifier.border(1.dp, Color.White.copy(alpha = 0.12f), GlassShapes.Tile)
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .size(cellSize)
-                                    .onGloballyPositioned {
-                                        tileOrigin = it.positionInRoot()
-                                        slotRects[index] = it.boundsInRoot()
-                                    }
-                                    .then(cellDecoration)
-                                    .graphicsLayer { alpha = if (isBeingDragged) 0.28f else 1f }
-                                    .clickable {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        selectCallback(index)
-                                    }
-                                    .pointerInput(index, slot.isEmpty && slot.iconId == null) {
-                                        detectDragGestures(
-                                            onDragStart = { localOffset ->
-                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                draggingSlotIndex = index
-                                                dragPointerRoot = tileOrigin + localOffset
-                                                hoveredSwapIndex = index
-                                            },
-                                            onDrag = { change, _ ->
-                                                change.consume()
-                                                val rootPt = tileOrigin + change.position
-                                                dragPointerRoot = rootPt
-                                                val hit = slotRects.entries.firstOrNull { it.value.contains(rootPt) }?.key
-                                                if (hit != hoveredSwapIndex) {
-                                                    hoveredSwapIndex = hit
-                                                    if (hit != null && hit != index) {
-                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    }
-                                                }
-                                            },
-                                            onDragEnd = {
-                                                val from = draggingSlotIndex
-                                                val to = hoveredSwapIndex
-                                                draggingSlotIndex = null
-                                                hoveredSwapIndex = null
-                                                if (from != null && to != null && from != to) {
+                            if (isEditing) {
+                                var tileOrigin by remember { mutableStateOf(Offset.Zero) }
+                                val cellDecoration = when {
+                                    isHoveredSwap -> Modifier.tintWash(GlassShapes.Tile, 1.15f)
+                                    isSelectedEdit -> Modifier
+                                    else -> Modifier.hairline(GlassShapes.Tile, 0.12f)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(cellSize)
+                                        .onGloballyPositioned {
+                                            tileOrigin = it.positionInRoot()
+                                            slotRects[index] = it.boundsInRoot()
+                                        }
+                                        .then(cellDecoration)
+                                        .graphicsLayer { alpha = if (isBeingDragged) 0.28f else 1f }
+                                        .clickable {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            selectCallback(index)
+                                        }
+                                        .pointerInput(index, slot.isEmpty && slot.iconId == null) {
+                                            detectDragGestures(
+                                                onDragStart = { localOffset ->
                                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    swapCallback(from, to)
-                                                    selectCallback(to)
-                                                }
-                                            },
-                                            onDragCancel = {
-                                                draggingSlotIndex = null
-                                                hoveredSwapIndex = null
-                                            },
+                                                    draggingSlotIndex = index
+                                                    dragPointerRoot = tileOrigin + localOffset
+                                                    hoveredSwapIndex = index
+                                                },
+                                                onDrag = { change, _ ->
+                                                    change.consume()
+                                                    val rootPt = tileOrigin + change.position
+                                                    dragPointerRoot = rootPt
+                                                    val hit = slotRects.entries.firstOrNull { it.value.contains(rootPt) }?.key
+                                                    if (hit != hoveredSwapIndex) {
+                                                        hoveredSwapIndex = hit
+                                                        if (hit != null && hit != index) {
+                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        }
+                                                    }
+                                                },
+                                                onDragEnd = {
+                                                    val from = draggingSlotIndex
+                                                    val to = hoveredSwapIndex
+                                                    draggingSlotIndex = null
+                                                    hoveredSwapIndex = null
+                                                    if (from != null && to != null && from != to) {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        swapCallback(from, to)
+                                                        selectCallback(to)
+                                                    }
+                                                },
+                                                onDragCancel = {
+                                                    draggingSlotIndex = null
+                                                    hoveredSwapIndex = null
+                                                },
+                                            )
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (slot.isEmpty && slot.iconId == null) {
+                                        Box(
+                                            Modifier.size(8.dp)
+                                                .background(
+                                                    if (isSelectedEdit) LocalGlassTint.current.color else GlassColors.TextPrimary.copy(alpha = 0.34f),
+                                                    CircleShape,
+                                                ),
                                         )
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (slot.isEmpty && slot.iconId == null) {
+                                    } else {
+                                        LauncherAppIcon(
+                                            bitmap = resolvedBitmap,
+                                            fallback = resolvedIcon,
+                                            modifier = Modifier.size(if (isFolder) iconSize * 0.78f else iconSize),
+                                            tint = if (isSelectedEdit) LocalGlassTint.current.color else GlassColors.TextPrimary,
+                                        )
+                                    }
+                                }
+                            } else if (slot.isEmpty && slot.iconId == null) {
+                                Box(
+                                    Modifier.size(cellSize)
+                                        .clickable(onClickLabel = "Edit folder") { onEditSlot(index) }
+                                        .semantics { contentDescription = "Empty folder #${index + 1}" },
+                                    contentAlignment = Alignment.Center,
+                                ) {
                                     Box(
                                         Modifier.size(8.dp)
-                                            .background(
-                                                if (isSelectedEdit) LocalGlassTint.current.color else GlassColors.TextPrimary.copy(alpha = 0.34f),
-                                                CircleShape,
-                                            ),
-                                    )
-                                } else {
-                                    LauncherAppIcon(
-                                        bitmap = resolvedBitmap,
-                                        fallback = resolvedIcon,
-                                        modifier = Modifier.size(if (isFolder) iconSize * 0.78f else iconSize),
-                                        tint = if (isSelectedEdit) LocalGlassTint.current.color else GlassColors.TextPrimary,
+                                            .background(GlassColors.TextPrimary.copy(alpha = 0.34f), CircleShape),
                                     )
                                 }
-                            }
-                        } else if (slot.isEmpty && slot.iconId == null) {
-                            Box(
-                                Modifier.size(cellSize)
-                                    .clickable(onClickLabel = "Edit folder") { onEditSlot(index) }
-                                    .semantics { contentDescription = "Empty folder #${index + 1}" },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Box(
-                                    Modifier.size(8.dp)
-                                        .background(GlassColors.TextPrimary.copy(alpha = 0.34f), CircleShape),
+                            } else {
+                                GestureSlotTile(
+                                    slot = slot,
+                                    label = if (isFolder) "Folder #${index + 1}" else primary?.label ?: "Folder #${index + 1}",
+                                    icon = resolvedIcon,
+                                    bitmap = resolvedBitmap,
+                                    isFolder = isFolder,
+                                    cellSize = cellSize,
+                                    iconSize = iconSize,
+                                    overlayBounds = overlayBounds,
+                                    specialItemsFor = specialItemsFor,
+                                    onDrag = onDrag,
+                                    onLaunch = { pkg, bounds ->
+                                        pkg?.let(appsByPackage::get)?.let { onLaunch(it, bounds) }
+                                    },
+                                    onEdit = { onEditSlot(index) },
+                                    onReportBounds = { onReportSlotBounds(index, slot, it) },
                                 )
                             }
-                        } else {
-                            GestureSlotTile(
-                                slot = slot,
-                                label = if (isFolder) "Folder #${index + 1}" else primary?.label ?: "Folder #${index + 1}",
-                                icon = resolvedIcon,
-                                bitmap = resolvedBitmap,
-                                isFolder = isFolder,
-                                cellSize = cellSize,
-                                iconSize = iconSize,
-                                overlayBounds = overlayBounds,
-                                specialItemsFor = specialItemsFor,
-                                onDrag = onDrag,
-                                onLaunch = { pkg, bounds ->
-                                    pkg?.let(appsByPackage::get)?.let { onLaunch(it, bounds) }
-                                },
-                                onEdit = { onEditSlot(index) },
-                                onReportBounds = { onReportSlotBounds(index, slot, it) },
-                            )
                         }
                     }
                 }

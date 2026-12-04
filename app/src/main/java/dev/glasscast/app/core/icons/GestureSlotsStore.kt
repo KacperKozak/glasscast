@@ -1,6 +1,7 @@
 package dev.glasscast.app.core.icons
 
 import android.content.Context
+import android.content.SharedPreferences
 import dev.glasscast.app.core.LaunchableApp
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -79,10 +80,25 @@ data class GestureSlot(
  * Persists the Home screen's grid preset (1x4, 2x3, 2x4, 2x5) and 5-way GestureSlot chains.
  * CENTER holds 1 primary tap app; LEFT/RIGHT/UP/DOWN each hold an ordered chain of up to 5 apps.
  */
-class GestureSlotsStore(context: Context) {
-    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+class GestureSlotsStore internal constructor(private val prefs: SlotsPrefs) {
+    constructor(context: Context) : this(SharedPrefsSlotsPrefs(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)))
 
-    private val _gridPreset = MutableStateFlow(GridPreset.fromId(prefs.getString(KEY_GRID, null)))
+    /** Minimal key-value seam so the store's chain logic can be unit-tested without Android. */
+    internal interface SlotsPrefs {
+        fun getString(key: String): String?
+        fun putString(key: String, value: String)
+        fun getBoolean(key: String): Boolean
+        fun putBoolean(key: String, value: Boolean)
+    }
+
+    private class SharedPrefsSlotsPrefs(private val prefs: SharedPreferences) : SlotsPrefs {
+        override fun getString(key: String): String? = prefs.getString(key, null)
+        override fun putString(key: String, value: String) = prefs.edit().putString(key, value).apply()
+        override fun getBoolean(key: String): Boolean = prefs.getBoolean(key, false)
+        override fun putBoolean(key: String, value: Boolean) = prefs.edit().putBoolean(key, value).apply()
+    }
+
+    private val _gridPreset = MutableStateFlow(GridPreset.fromId(prefs.getString(KEY_GRID)))
     val gridPreset: StateFlow<GridPreset> = _gridPreset.asStateFlow()
 
     private val _slots = MutableStateFlow(loadSlots())
@@ -90,15 +106,15 @@ class GestureSlotsStore(context: Context) {
 
     fun setGridPreset(preset: GridPreset) {
         _gridPreset.value = preset
-        prefs.edit().putString(KEY_GRID, preset.id).apply()
+        prefs.putString(KEY_GRID, preset.id)
         ensureSlotCapacity(preset.slotCount)
     }
 
     fun seedIfEmpty(initialPackages: List<String>, installedApps: List<LaunchableApp>) {
         // One-time cleanup of previously auto-seeded default single-tap apps while keeping
         // any gesture folders (directional chains or custom folder icons) the user configured.
-        if (prefs.getBoolean(KEY_CLEARED_AUTO_SEED, false)) return
-        prefs.edit().putBoolean(KEY_CLEARED_AUTO_SEED, true).apply()
+        if (prefs.getBoolean(KEY_CLEARED_AUTO_SEED)) return
+        prefs.putBoolean(KEY_CLEARED_AUTO_SEED, true)
         val current = _slots.value
         val cleaned = current.map { slot ->
             if (slot.iconId == null && !slot.hasDirectionalApps() && slot.centerPackage != null) {
@@ -138,19 +154,42 @@ class GestureSlotsStore(context: Context) {
         }
     }
 
-    fun moveApp(slotIndex: Int, from: SlotDirection, packageName: String, to: SlotDirection) {
+    /** Reorders a directional chain in place; no-op for CENTER, out-of-range indices or `from == to`. */
+    fun reorderApp(slotIndex: Int, direction: SlotDirection, fromIdx: Int, toIdx: Int) {
+        if (direction == SlotDirection.CENTER || fromIdx == toIdx) return
+        val chain = _slots.value.getOrNull(slotIndex)?.appsFor(direction) ?: return
+        if (fromIdx !in chain.indices || toIdx !in chain.indices) return
+        updateSlot(slotIndex) { slot ->
+            slot.copy(chains = slot.chains + (direction to reordered(slot.appsFor(direction), fromIdx, toIdx)))
+        }
+    }
+
+    /**
+     * Inserts an app into a chain at [atIndex] (coerced into range). CENTER replaces its single app;
+     * directional chains drop any existing copy first, cap at maxApps and lose any special module.
+     */
+    fun insertApp(slotIndex: Int, direction: SlotDirection, packageName: String, atIndex: Int) {
+        updateSlot(slotIndex) { slot ->
+            slot.copy(
+                chains = slot.chains + (direction to inserted(slot.appsFor(direction), direction, packageName, atIndex)),
+                specials = slot.specials - direction,
+            )
+        }
+    }
+
+    /**
+     * Moves an app from one direction to another. [toIndex] inserts at that position in the target
+     * chain; null appends. CENTER targets replace their single app.
+     */
+    fun moveApp(slotIndex: Int, from: SlotDirection, packageName: String, to: SlotDirection, toIndex: Int? = null) {
         if (from == to) return
         updateSlot(slotIndex) { slot ->
             val nextChains = slot.chains.toMutableMap()
             val updatedFrom = slot.appsFor(from).filterNot { it == packageName }
             if (updatedFrom.isEmpty()) nextChains.remove(from) else nextChains[from] = updatedFrom
 
-            val updatedTo = if (to == SlotDirection.CENTER) {
-                listOf(packageName)
-            } else {
-                (slot.appsFor(to).filterNot { it == packageName } + packageName).take(to.maxApps)
-            }
-            nextChains[to] = updatedTo
+            val target = slot.appsFor(to)
+            nextChains[to] = inserted(target, to, packageName, toIndex ?: target.size)
             slot.copy(chains = nextChains, specials = slot.specials - to)
         }
     }
@@ -214,11 +253,11 @@ class GestureSlotsStore(context: Context) {
 
     private fun saveSlots(slots: List<GestureSlot>) {
         _slots.value = slots
-        prefs.edit().putString(KEY_SLOTS, serializeSlots(slots)).apply()
+        prefs.putString(KEY_SLOTS, serializeSlots(slots))
     }
 
     private fun loadSlots(): List<GestureSlot> {
-        val raw = prefs.getString(KEY_SLOTS, null) ?: return (0 until MAX_SLOTS).map { GestureSlot(it) }
+        val raw = prefs.getString(KEY_SLOTS) ?: return (0 until MAX_SLOTS).map { GestureSlot(it) }
         return deserializeSlots(raw, MAX_SLOTS)
     }
 
@@ -228,6 +267,16 @@ class GestureSlotsStore(context: Context) {
         private const val KEY_SLOTS = "slots_json"
         private const val KEY_CLEARED_AUTO_SEED = "cleared_auto_seed_v1"
         const val MAX_SLOTS = 10
+
+        internal fun reordered(chain: List<String>, fromIdx: Int, toIdx: Int): List<String> =
+            chain.toMutableList().apply { add(toIdx, removeAt(fromIdx)) }
+
+        internal fun inserted(chain: List<String>, direction: SlotDirection, packageName: String, atIndex: Int): List<String> {
+            if (direction == SlotDirection.CENTER) return listOf(packageName)
+            val existing = chain.filterNot { it == packageName }.toMutableList()
+            existing.add(atIndex.coerceIn(0, existing.size), packageName)
+            return existing.take(direction.maxApps)
+        }
 
         internal fun serializeSlots(slots: List<GestureSlot>): String {
             val arr = JSONArray()

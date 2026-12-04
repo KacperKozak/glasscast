@@ -16,11 +16,8 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
-import dev.chrisbanes.haze.HazeState
 import dev.glasscast.app.ui.theme.GlassColors
 import dev.glasscast.app.ui.theme.hairline
-import dev.glasscast.app.ui.theme.modalGlass
-import dev.glasscast.app.ui.theme.specularRim
 
 @Composable
 internal fun LauncherModal(onDismiss: () -> Unit, content: @Composable BoxScope.() -> Unit) {
@@ -43,14 +40,7 @@ internal fun LauncherModal(onDismiss: () -> Unit, content: @Composable BoxScope.
     }
 }
 
-internal fun Modifier.launcherModalSurface(title: String, shape: Shape, hazeState: HazeState): Modifier =
-    clip(shape)
-        .modalGlass(hazeState)
-        .specularRim(shape)
-        .pointerInput(Unit) { detectTapGestures(onTap = {}) }
-        .semantics { paneTitle = title }
-
-/** Dark solid sheet with a single hairline rim: the quiet, unfrosted alternative to [launcherModalSurface]. */
+/** Dark solid sheet with a single hairline rim. */
 internal fun Modifier.launcherSheetSurface(title: String, shape: Shape): Modifier =
     clip(shape)
         .background(GlassColors.GlassBase.copy(alpha = 0.94f))

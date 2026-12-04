@@ -76,6 +76,16 @@ class LauncherController(private val scope: CoroutineScope) {
     val settingsVisible: Boolean get() = settingsProgress.value > 0.01f || isSettingsOpen
     val editVisible: Boolean get() = editProgress.value > 0.01f || editingSlotIndex != null
 
+    /** Last Folder Edit session, so the editor keeps its folder while it animates out. */
+    private var lastFolderEdit by mutableStateOf<HomeMode.FolderEdit?>(null)
+
+    /** Folder the inline editor shows: the edited one, or the last one while closing. */
+    val shownEditSlotIndex: Int get() = editingSlotIndex ?: lastFolderEdit?.slotIndex ?: 0
+
+    /** Pending Search drop the editor shows, held through the exit animation like [shownEditSlotIndex]. */
+    val shownPendingApp: LaunchableApp?
+        get() = if (mode is HomeMode.FolderEdit) pendingDropApp else lastFolderEdit?.pendingApp
+
     fun aggregatedBlur(): Float = maxOf(
         maxOf(searchProgress.value, notifyProgress.value * 0.35f, calendarBlur),
         maxOf(settingsBlur.value, editBlur.value * 0.6f, optionsBlur.value),
@@ -191,6 +201,7 @@ class LauncherController(private val scope: CoroutineScope) {
     private fun enterMode(next: HomeMode) {
         val previous = mode
         mode = next
+        if (next is HomeMode.FolderEdit) lastFolderEdit = next
         animateFlag(previous == HomeMode.Settings, next == HomeMode.Settings, settingsProgress, settingsBlur)
         animateFlag(previous is HomeMode.FolderEdit, next is HomeMode.FolderEdit, editProgress, editBlur)
         animateFlag(previous is HomeMode.AppOptions, next is HomeMode.AppOptions, null, optionsBlur)

@@ -1,7 +1,12 @@
 package dev.glasscast.app.launcher.home
 
 import android.graphics.Rect
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -25,10 +30,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect as ComposeRect
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.unit.dp
 import com.adamglin.PhosphorIcons
 import com.adamglin.phosphoricons.Regular
@@ -43,6 +51,8 @@ import dev.glasscast.app.launcher.home.slots.SlotDrag
 import dev.glasscast.app.launcher.special.SpecialGestureItem
 import dev.glasscast.app.launcher.state.OccupiedRegions
 import dev.glasscast.app.launcher.state.occupies
+import dev.glasscast.app.ui.theme.Motion
+import dev.glasscast.app.ui.theme.SegmentedTextRow
 import java.time.LocalDate
 
 // Fractions of Settings / Folder Edit progress over which each piece of Home chrome leaves.
@@ -74,7 +84,8 @@ internal fun LauncherHome(
     onSwapSlots: (Int, Int) -> Unit,
     onSelectGridPreset: (GridPreset) -> Unit,
     onDismissEdit: () -> Unit,
-    inlineEditorContent: (@Composable () -> Unit)?,
+    editVisible: Boolean,
+    inlineEditorContent: @Composable () -> Unit,
     onLaunch: (LaunchableApp, Rect?) -> Unit,
     onEditSlot: (Int) -> Unit,
     onReportSlotBounds: (Int, GestureSlot, Rect) -> Unit,
@@ -146,12 +157,21 @@ internal fun LauncherHome(
                 .padding(bottom = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (isEditing && inlineEditorContent != null) {
+            // Stays composed through its exit so it can settle down and out with editProgress.
+            if (editVisible) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp)
-                        .padding(bottom = 14.dp),
+                        .padding(bottom = 14.dp)
+                        .graphicsLayer {
+                            val p = editProgress().coerceIn(0f, 1f)
+                            alpha = p
+                            scaleY = 0.94f + 0.06f * p
+                            translationY = 16.dp.toPx() * (1f - p)
+                            transformOrigin = TransformOrigin(0.5f, 1f)
+                        }
+                        .then(if (isEditing) Modifier else Modifier.clearAndSetSemantics { hideFromAccessibility() }),
                 ) {
                     inlineEditorContent()
                 }
@@ -179,21 +199,31 @@ internal fun LauncherHome(
                     translationY = 24.dp.toPx() * exit
                 },
             )
-            Spacer(Modifier.height(if (isEditing) 18.dp else 42.dp))
-            if (isEditing) {
-                InlineGridPresetRow(
-                    selected = gridPreset,
-                    onSelect = onSelectGridPreset,
-                )
-            } else {
-                HomeSearchHint(
-                    onOpenSearch,
-                    modifier = Modifier
-                        .occupies(occupiedRegions, "searchHint")
-                        .graphicsLayer {
-                            alpha = searchPillAlpha * (1f - exitFraction(settingsProgress(), SearchHintExit))
-                        },
-                )
+            val bottomGap by animateDpAsState(if (isEditing) 18.dp else 42.dp, Motion.SettleDp, label = "gridGap")
+            Spacer(Modifier.height(bottomGap))
+            AnimatedContent(
+                targetState = isEditing,
+                contentAlignment = Alignment.Center,
+                transitionSpec = { fadeIn(Motion.FadeIn) togetherWith fadeOut(Motion.FadeOut) },
+                label = "hintOrPresets",
+            ) { editing ->
+                if (editing) {
+                    SegmentedTextRow(
+                        options = GridPreset.entries.map { it.label },
+                        selectedIndex = GridPreset.entries.indexOf(gridPreset),
+                        onSelect = { onSelectGridPreset(GridPreset.entries[it]) },
+                        compact = true,
+                    )
+                } else {
+                    HomeSearchHint(
+                        onOpenSearch,
+                        modifier = Modifier
+                            .occupies(occupiedRegions, "searchHint")
+                            .graphicsLayer {
+                                alpha = searchPillAlpha * (1f - exitFraction(settingsProgress(), SearchHintExit))
+                            },
+                    )
+                }
             }
         }
         if (!isEditing) {

@@ -25,6 +25,8 @@ import dev.glasscast.app.core.icons.FavoritesStore
 import dev.glasscast.app.core.icons.GestureSlot
 import dev.glasscast.app.core.icons.GestureSlotsStore
 import dev.glasscast.app.core.icons.SpecialDirectionType
+import dev.glasscast.app.launcher.folderedit.FolderEditor
+import dev.glasscast.app.launcher.folderedit.rememberFolderEditState
 import dev.glasscast.app.launcher.state.LauncherController
 
 /** How Home renders apps and folders; shared by Home, Search and the folder editor. */
@@ -97,30 +99,26 @@ internal fun LauncherFolderEditor(
     icons: LauncherIcons,
     pendingApp: LaunchableApp?,
     gestureSlotsStore: GestureSlotsStore,
-    hazeState: HazeState,
+    hasSpecialPermission: (SpecialDirectionType) -> Boolean,
     onRequestSpecialPermission: (SpecialDirectionType) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val slot = slots.getOrNull(index)
-    GestureSlotEditor(
-        slot = slot ?: GestureSlot(index),
-        apps = appsByPackage.values.toList(),
+    // One state per editor session: switching folders in the grid keeps the selected direction.
+    val state = rememberFolderEditState()
+    val slot = slots.getOrNull(index) ?: GestureSlot(index)
+    val trayApps = remember(appsByPackage) { appsByPackage.values.sortedBy { it.label.lowercase() } }
+    FolderEditor(
+        slot = slot,
+        apps = trayApps,
         appsByPackage = appsByPackage,
         iconFor = icons.iconFor,
-        slotIcon = slot?.let(icons.slotIconFor),
-        hazeState = hazeState,
+        slotIcon = icons.slotIconFor(slot),
         pendingApp = pendingApp,
-        onAssignApp = { direction, pkg -> gestureSlotsStore.assignApp(index, direction, pkg) },
-        onAssignSpecial = { direction, special ->
-            gestureSlotsStore.assignSpecial(index, direction, special)
-            onRequestSpecialPermission(special)
-        },
-        onMoveApp = { from, pkg, to -> gestureSlotsStore.moveApp(index, from, pkg, to) },
-        onRemoveApp = { direction, pkg -> gestureSlotsStore.removeApp(index, direction, pkg) },
-        onClearDirection = { direction -> gestureSlotsStore.clearDirection(index, direction) },
-        onSetSlotIcon = { icon -> gestureSlotsStore.setSlotIcon(index, icon) },
-        onClearSlot = { gestureSlotsStore.clearSlot(index) },
+        store = gestureSlotsStore,
+        hasSpecialPermission = hasSpecialPermission,
+        onRequestSpecialPermission = onRequestSpecialPermission,
         onDismiss = onDismiss,
+        state = state,
     )
 }
 

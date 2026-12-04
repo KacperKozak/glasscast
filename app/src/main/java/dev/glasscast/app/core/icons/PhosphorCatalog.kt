@@ -171,6 +171,8 @@ object PhosphorCatalog {
         PhosphorIcon("robot", "Robot", "ai automation assistant", PhosphorIcons.Regular.Robot),
     )
 
+    val all: List<PhosphorIcon> get() = icons
+
     private val byId = icons.associateBy { it.id }
     private val words = Regex("[^\\p{L}\\p{N}]+")
 
