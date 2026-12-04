@@ -61,7 +61,8 @@ import dev.glasscast.app.ui.theme.UnderlineField
 import dev.glasscast.app.ui.theme.tintWash
 import kotlin.math.abs
 
-internal val TrayRowHeight = 76.dp
+/** Shared by the Apps, Modules and pending trays so toggling between them never changes height. */
+internal val TrayRowHeight = 80.dp
 
 /** Search field plus the quiet `Apps · Modules` toggle. Typing always returns the tray to Apps. */
 @Composable
@@ -197,6 +198,7 @@ internal fun AppTray(
                         app.label,
                         color = GlassColors.TextMuted,
                         fontSize = 10.sp,
+                        lineHeight = 13.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center,

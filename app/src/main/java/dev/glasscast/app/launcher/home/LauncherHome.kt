@@ -39,9 +39,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.unit.dp
-import com.adamglin.PhosphorIcons
-import com.adamglin.phosphoricons.Regular
-import com.adamglin.phosphoricons.regular.Folder
 import dev.glasscast.app.core.LaunchableApp
 import dev.glasscast.app.core.icons.GestureSlot
 import dev.glasscast.app.core.icons.GridPreset
@@ -98,15 +95,12 @@ internal fun LauncherHome(
 ) {
     val isEditing = editingSlotIndex != null
     var drag by remember(gridPreset, isEditing) { mutableStateOf<SlotDrag?>(null) }
+    // Whether the drag that just ended launched something (preview collapses faster than a cancel retract).
+    var dragCommitted by remember { mutableStateOf(false) }
     var overlayBounds by remember { mutableStateOf(ComposeRect.Zero) }
-    val clusterAlpha by animateFloatAsState(
-        targetValue = if (drag == null) 1f else 0.14f,
-        animationSpec = tween(durationMillis = 120),
-        label = "clusterAlpha",
-    )
     val searchPillAlpha by animateFloatAsState(
         targetValue = if (drag == null) 1f else 0.18f,
-        animationSpec = tween(durationMillis = 120),
+        animationSpec = tween(durationMillis = if (drag == null) 220 else 140),
         label = "searchPillAlpha",
     )
     // Once Folder Edit has faded the clock out, drop it so the calendar cannot catch the dismiss tap.
@@ -194,12 +188,17 @@ internal fun LauncherHome(
                 onLaunch = onLaunch,
                 onEditSlot = onEditSlot,
                 onReportSlotBounds = onReportSlotBounds,
-                onDrag = { drag = it },
+                onDrag = { next ->
+                    if (next != null && drag == null) dragCommitted = false
+                    if (next?.committed == true) dragCommitted = true
+                    drag = next
+                },
+                activeDragSlotIndex = drag?.slotIndex,
                 gridModifier = Modifier.occupies(occupiedRegions, "folders", inflate = 10.dp),
                 modifier = Modifier.graphicsLayer {
                     // Settings only: Folder Edit keeps the grid in place as its slot picker.
                     val exit = exitFraction(settingsProgress(), GridExit)
-                    alpha = clusterAlpha * (1f - exit)
+                    alpha = 1f - exit
                     translationY = 24.dp.toPx() * exit
                 },
             )
@@ -231,18 +230,18 @@ internal fun LauncherHome(
             }
         }
         if (!isEditing) {
-            drag?.let { active ->
-                val slot = slots.getOrNull(active.slotIndex)
-                if (slot != null) {
-                    val centerApp = slot.centerPackage?.let(appsByPackage::get)
-                    val centerIcon = centerApp?.let(iconFor) ?: slotIconFor(slot) ?: PhosphorIcons.Regular.Folder
-                    DirectionalPreview(
-                        slot, active, centerIcon,
-                        centerApp?.takeUnless(hasIconOverride)?.icon,
-                        appsByPackage, iconFor, hasIconOverride, specialItemsFor, Modifier.matchParentSize(),
-                    )
-                }
-            }
+            DirectionalPreview(
+                drag = drag,
+                committed = dragCommitted,
+                slots = slots,
+                overlayOrigin = overlayBounds.topLeft,
+                slotIconFor = slotIconFor,
+                appsByPackage = appsByPackage,
+                iconFor = iconFor,
+                hasIconOverride = hasIconOverride,
+                specialItemsFor = specialItemsFor,
+                modifier = Modifier.matchParentSize(),
+            )
         }
     }
 }

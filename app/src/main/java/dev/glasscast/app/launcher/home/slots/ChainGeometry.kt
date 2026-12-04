@@ -21,7 +21,16 @@ internal val ChainSafePad = 37.dp
 
 internal data class SlotAim(val direction: SlotDirection, val stepIndex: Int)
 
-internal data class SlotDrag(val slotIndex: Int, val centerInRoot: Offset, val aim: SlotAim?)
+/**
+ * Live state of a revealed folder drag. [committed] is sent once, right before the drag clears, when the
+ * release launched an item, so the preview can collapse quickly instead of retracting like a cancel.
+ */
+internal data class SlotDrag(
+    val slotIndex: Int,
+    val centerInRoot: Offset,
+    val aim: SlotAim?,
+    val committed: Boolean = false,
+)
 
 internal data class ChainLayout(
     val centers: List<Offset>,

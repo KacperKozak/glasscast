@@ -13,7 +13,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -55,6 +58,9 @@ import dev.glasscast.app.ui.theme.hairline
 import dev.glasscast.app.ui.theme.tintWash
 import kotlin.math.roundToInt
 
+private val DimInSpec = tween<Float>(durationMillis = 140, easing = FastOutSlowInEasing)
+private val DimOutSpec = tween<Float>(durationMillis = 220, easing = LinearOutSlowInEasing)
+
 /**
  * Folder grid. In normal mode each cell is a [GestureSlotTile]; in edit mode cells are selectable
  * and can be dragged onto each other to swap, with a floating ghost following the pointer.
@@ -75,6 +81,7 @@ internal fun GestureSlotsCluster(
     onEditSlot: (Int) -> Unit,
     onReportSlotBounds: (Int, GestureSlot, Rect) -> Unit,
     onDrag: (SlotDrag?) -> Unit,
+    activeDragSlotIndex: Int? = null,
     gridModifier: Modifier = Modifier,
     modifier: Modifier = Modifier,
 ) {
@@ -129,6 +136,17 @@ internal fun GestureSlotsCluster(
                             val resolvedIcon = slotIconFor(slot) ?: if (isFolder) PhosphorIcons.Regular.Folder
                                 else primary?.let(iconFor) ?: PhosphorIcons.Regular.Folder
                             val resolvedBitmap = if (isFolder) null else primary?.icon
+                            // Live drag: siblings recede, the dragged folder hands off to the preview's center pill.
+                            val dimTarget = when (activeDragSlotIndex) {
+                                null -> 1f
+                                index -> 0f
+                                else -> 0.14f
+                            }
+                            val dimAlpha by animateFloatAsState(
+                                targetValue = if (isEditing) 1f else dimTarget,
+                                animationSpec = if (dimTarget < 1f) DimInSpec else DimOutSpec,
+                                label = "folderDim",
+                            )
 
                             if (isEditing) {
                                 var tileOrigin by remember { mutableStateOf(Offset.Zero) }
@@ -209,6 +227,7 @@ internal fun GestureSlotsCluster(
                             } else if (slot.isEmpty && slot.iconId == null) {
                                 Box(
                                     Modifier.size(cellSize)
+                                        .graphicsLayer { alpha = dimAlpha }
                                         .clickable(onClickLabel = "Edit folder") { onEditSlot(index) }
                                         .semantics { contentDescription = "Empty folder #${index + 1}" },
                                     contentAlignment = Alignment.Center,
@@ -235,6 +254,7 @@ internal fun GestureSlotsCluster(
                                     },
                                     onEdit = { onEditSlot(index) },
                                     onReportBounds = { onReportSlotBounds(index, slot, it) },
+                                    modifier = Modifier.graphicsLayer { alpha = dimAlpha },
                                 )
                             }
                         }

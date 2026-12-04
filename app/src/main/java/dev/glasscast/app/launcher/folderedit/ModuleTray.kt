@@ -51,7 +51,7 @@ internal fun ModuleTray(
                     .clip(GlassShapes.Tile)
                     .then(if (chosen) Modifier.tintWash(GlassShapes.Tile) else Modifier)
                     .selectable(selected = chosen, role = Role.RadioButton) { onPick(special) }
-                    .padding(horizontal = 6.dp, vertical = 8.dp),
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
@@ -59,14 +59,25 @@ internal fun ModuleTray(
                     specialDirectionIcon(special),
                     contentDescription = null,
                     tint = if (chosen) tint else GlassColors.TextPrimary,
-                    modifier = Modifier.size(22.dp),
+                    modifier = Modifier.size(20.dp),
                 )
-                Spacer(Modifier.height(4.dp))
-                Text(special.label, color = GlassColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                Spacer(Modifier.height(6.dp))
+                // Explicit line heights: the inherited bodyLarge style carries a 24sp line height,
+                // which pushed the subtitle past the tray's fixed height and clipped it.
+                Text(
+                    special.label,
+                    color = GlassColors.TextPrimary,
+                    fontSize = 12.sp,
+                    lineHeight = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                )
+                Spacer(Modifier.height(2.dp))
                 Text(
                     special.subtitle,
                     color = GlassColors.TextMuted,
                     fontSize = 10.sp,
+                    lineHeight = 13.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,

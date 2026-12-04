@@ -33,6 +33,7 @@ import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
@@ -50,6 +51,9 @@ import dev.glasscast.app.ui.theme.LocalGlassTint
 import dev.glasscast.app.ui.toAndroidRect
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
+
+/** Furthest the folder icon leans toward a flick before the chain blooms. */
+private val MaxPull = 10.dp
 
 /**
  * A single folder/app tile with the directional launch gesture: tap launches, a [SlotHoldMillis] hold edits,
@@ -71,8 +75,10 @@ internal fun GestureSlotTile(
     onLaunch: (String?, Rect?) -> Unit,
     onEdit: () -> Unit,
     onReportBounds: (Rect) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val haptic = LocalHapticFeedback.current
+    val maxPullPx = with(LocalDensity.current) { MaxPull.toPx() }
     val scope = rememberCoroutineScope()
     var bounds by remember { mutableStateOf<Rect?>(null) }
     var slotCenterInRoot by remember { mutableStateOf(Offset.Zero) }
@@ -108,7 +114,7 @@ internal fun GestureSlotTile(
     val pulseCallback by rememberUpdatedState(::triggerLaunchPulse)
 
     Box(
-        modifier = Modifier.size(cellSize)
+        modifier = modifier.size(cellSize)
             .onGloballyPositioned { slotCenterInRoot = it.boundsInRoot().center }
             .semantics(mergeDescendants = true) {
                 contentDescription = label
@@ -125,7 +131,6 @@ internal fun GestureSlotTile(
                 val holdSlop = 18.dp.toPx()
                 val dragSlop = 22.dp.toPx()
                 val unlockDeadzone = 16.dp.toPx()
-                val maxPullPx = 10.dp.toPx()
                 val pitchPx = ChainPitch.toPx()
                 val safePadPx = ChainSafePad.toPx()
                 val maxSideCancelPx = 175.dp.toPx()
@@ -306,11 +311,13 @@ internal fun GestureSlotTile(
                                 when {
                                     specialItem != null -> {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        if (previewRevealed) dragCallback(SlotDrag(slot.index, slotCenterInRoot, aim, committed = true))
                                         pulseCallback()
                                         specialItem.onTrigger()
                                     }
                                     pkg != null -> {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        if (previewRevealed) dragCallback(SlotDrag(slot.index, slotCenterInRoot, aim, committed = true))
                                         pulseCallback()
                                         launchCallback(pkg, bounds)
                                     }
@@ -333,11 +340,9 @@ internal fun GestureSlotTile(
     ) {
         val pulse = launchPulse.value
         val accent = LocalGlassTint.current.color
-        val activeScale = when {
-            pulse > 0f -> 1f + 0.16f * (1f - pulse)
-            pullOffset != Offset.Zero -> 1.07f
-            else -> 1f
-        }
+        // Pull scale follows the pull distance, so releasing the pull eases back instead of snapping 1.07 -> 1.
+        val pullFraction = (pullOffset.getDistance() / maxPullPx).coerceIn(0f, 1f)
+        val activeScale = if (pulse > 0f) 1f + 0.16f * (1f - pulse) else 1f + 0.07f * pullFraction
         Box(
             Modifier.size(iconSize)
                 .drawBehind {
