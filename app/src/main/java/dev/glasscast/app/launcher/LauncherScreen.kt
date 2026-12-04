@@ -43,6 +43,7 @@ import dev.glasscast.app.core.icons.PhosphorCatalog
 import dev.glasscast.app.core.icons.SlotDirection
 import dev.glasscast.app.core.icons.SpecialDirectionType
 import dev.glasscast.app.launcher.gestures.homeGestures
+import dev.glasscast.app.launcher.home.LauncherHome
 import dev.glasscast.app.launcher.special.rememberSpecialItemsSource
 import dev.glasscast.app.launcher.special.specialItemsFor
 import dev.glasscast.app.launcher.state.HomeIconBounds

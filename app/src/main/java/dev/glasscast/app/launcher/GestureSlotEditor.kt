@@ -87,9 +87,10 @@ import dev.glasscast.app.core.icons.SpecialDirectionType
 import dev.glasscast.app.launcher.special.specialDirectionIcon
 import dev.glasscast.app.ui.theme.GlassChip
 import dev.glasscast.app.ui.theme.GlassColors
-import dev.glasscast.app.ui.theme.LocalGlassTint
 import dev.glasscast.app.ui.theme.GlassIconButton
 import dev.glasscast.app.ui.theme.GlassShapes
+import dev.glasscast.app.ui.theme.LauncherAppIcon
+import dev.glasscast.app.ui.theme.LocalGlassTint
 import dev.glasscast.app.ui.theme.glassSurface
 import dev.glasscast.app.ui.theme.tintWash
 import kotlin.math.abs

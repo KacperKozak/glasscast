@@ -36,17 +36,17 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect as ComposeRect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -94,14 +94,16 @@ import dev.glasscast.app.core.LaunchableApp
 import dev.glasscast.app.core.icons.GestureSlot
 import dev.glasscast.app.core.icons.GridPreset
 import dev.glasscast.app.ui.theme.GlassColors
-import dev.glasscast.app.ui.theme.LocalGlassTint
 import dev.glasscast.app.ui.theme.GlassIconBadge
 import dev.glasscast.app.ui.theme.GlassIconButton
 import dev.glasscast.app.ui.theme.GlassPill
 import dev.glasscast.app.ui.theme.GlassShapes
+import dev.glasscast.app.ui.theme.LauncherAppIcon
+import dev.glasscast.app.ui.theme.LocalGlassTint
 import dev.glasscast.app.ui.theme.glassSurface
 import dev.glasscast.app.ui.theme.searchGlass
 import dev.glasscast.app.ui.theme.tintWash
+import dev.glasscast.app.ui.toAndroidRect
 import kotlin.math.roundToInt
 
 @Composable
