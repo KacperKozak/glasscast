@@ -28,6 +28,8 @@ import dev.glasscast.app.core.FavoriteContact
 import dev.glasscast.app.core.UpcomingEvent
 import dev.glasscast.app.core.icons.SpecialDirectionType
 import dev.glasscast.app.ui.theme.GlassCastTheme
+import java.time.LocalDate
+import java.time.ZoneId
 import kotlinx.coroutines.launch
 
 class LauncherActivity : ComponentActivity() {
@@ -60,6 +62,7 @@ class LauncherActivity : ComponentActivity() {
                     onRequestSpecialPermission = ::requestSpecialPermission,
                     onOpenContact = ::openContact,
                     onOpenEvent = ::openEvent,
+                    onOpenCalendarDate = ::openCalendarDate,
                     onUpdateIconBounds = { bounds ->
                         iconBounds.clear()
                         iconBounds.putAll(bounds)
@@ -161,11 +164,7 @@ class LauncherActivity : ComponentActivity() {
     }
 
     private fun openContact(contact: FavoriteContact) {
-        val intent = if (!contact.phoneNumber.isNullOrBlank()) {
-            Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(contact.phoneNumber)}"))
-        } else {
-            Intent(Intent.ACTION_VIEW, contact.lookupUri)
-        }
+        val intent = Intent(Intent.ACTION_VIEW, contact.lookupUri)
         runCatching { startActivity(intent) }
     }
 
@@ -174,6 +173,13 @@ class LauncherActivity : ComponentActivity() {
         val intent = Intent(Intent.ACTION_VIEW, uri).apply {
             putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, event.startMillis)
         }
+        runCatching { startActivity(intent) }
+    }
+
+    private fun openCalendarDate(date: LocalDate) {
+        val millis = date.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val uri = CalendarContract.CONTENT_URI.buildUpon().appendPath("time").appendPath(millis.toString()).build()
+        val intent = Intent(Intent.ACTION_VIEW, uri)
         runCatching { startActivity(intent) }
     }
 

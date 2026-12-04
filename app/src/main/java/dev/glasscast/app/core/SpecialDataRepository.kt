@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.ContextCompat
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -52,6 +53,9 @@ class SpecialDataRepository(private val context: Context) {
     private val _events = MutableStateFlow<List<UpcomingEvent>>(emptyList())
     val events: StateFlow<List<UpcomingEvent>> = _events.asStateFlow()
 
+    private val _eventDots = MutableStateFlow<Map<LocalDate, List<Int>>>(emptyMap())
+    val eventDots: StateFlow<Map<LocalDate, List<Int>>> = _eventDots.asStateFlow()
+
     fun hasContactsPermission(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
 
@@ -64,6 +68,18 @@ class SpecialDataRepository(private val context: Context) {
         }
         if (hasCalendarPermission()) {
             _events.value = runCatching { loadUpcomingEvents() }.getOrDefault(emptyList())
+            val today = LocalDate.now()
+            _eventDots.value = runCatching {
+                loadEventDots(today.minusMonths(2).withDayOfMonth(1), today.plusMonths(4).withDayOfMonth(1))
+            }.getOrDefault(emptyMap())
+        }
+    }
+
+    suspend fun ensureEventDotsForRange(start: LocalDate, end: LocalDate) = withContext(Dispatchers.IO) {
+        if (!hasCalendarPermission()) return@withContext
+        val loaded = runCatching { loadEventDots(start, end) }.getOrDefault(emptyMap())
+        if (loaded.isNotEmpty()) {
+            _eventDots.value = _eventDots.value + loaded
         }
     }
 
@@ -182,5 +198,52 @@ class SpecialDataRepository(private val context: Context) {
             }
         }
         return result
+    }
+
+    private fun loadEventDots(startDate: LocalDate, endDate: LocalDate): Map<LocalDate, List<Int>> {
+        val zone = ZoneId.systemDefault()
+        val startMillis = startDate.atStartOfDay(zone).toInstant().toEpochMilli()
+        val endMillis = endDate.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val builder = CalendarContract.Instances.CONTENT_URI.buildUpon()
+        ContentUris.appendId(builder, startMillis)
+        ContentUris.appendId(builder, endMillis)
+
+        val dots = linkedMapOf<LocalDate, MutableList<Int>>()
+        val projection = arrayOf(
+            CalendarContract.Instances.BEGIN,
+            CalendarContract.Instances.END,
+            CalendarContract.Instances.ALL_DAY,
+            CalendarContract.Instances.DISPLAY_COLOR,
+        )
+        context.contentResolver.query(
+            builder.build(),
+            projection,
+            null,
+            null,
+            "${CalendarContract.Instances.BEGIN} ASC",
+        )?.use { cursor ->
+            val beginCol = cursor.getColumnIndex(CalendarContract.Instances.BEGIN)
+            val endCol = cursor.getColumnIndex(CalendarContract.Instances.END)
+            val allDayCol = cursor.getColumnIndex(CalendarContract.Instances.ALL_DAY)
+            val colorCol = cursor.getColumnIndex(CalendarContract.Instances.DISPLAY_COLOR)
+            val utc = ZoneId.of("UTC")
+            while (cursor.moveToNext()) {
+                val begin = cursor.getLong(beginCol)
+                val end = cursor.getLong(endCol).coerceAtLeast(begin)
+                val allDay = cursor.getInt(allDayCol) == 1
+                val color = if (colorCol >= 0 && !cursor.isNull(colorCol)) cursor.getInt(colorCol) else 0xFF60A5FA.toInt()
+                val eventZone = if (allDay) utc else zone
+                val firstDay = Instant.ofEpochMilli(begin).atZone(eventZone).toLocalDate()
+                val lastDay = Instant.ofEpochMilli((end - 1L).coerceAtLeast(begin)).atZone(eventZone).toLocalDate()
+                var d = if (firstDay.isBefore(startDate)) startDate else firstDay
+                val limit = if (lastDay.isAfter(endDate)) endDate else lastDay
+                while (!d.isAfter(limit)) {
+                    val list = dots.getOrPut(d) { mutableListOf() }
+                    if (color !in list && list.size < 3) list += color
+                    d = d.plusDays(1)
+                }
+            }
+        }
+        return dots
     }
 }

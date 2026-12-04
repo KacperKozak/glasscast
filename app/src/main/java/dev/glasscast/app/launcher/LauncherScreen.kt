@@ -61,6 +61,7 @@ import dev.glasscast.app.core.icons.GestureSlotsStore
 import dev.glasscast.app.core.icons.PhosphorCatalog
 import dev.glasscast.app.core.icons.SlotDirection
 import dev.glasscast.app.core.icons.SpecialDirectionType
+import java.time.LocalDate
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -80,6 +81,7 @@ fun LauncherScreen(
     onRequestSpecialPermission: (SpecialDirectionType) -> Unit,
     onOpenContact: (FavoriteContact) -> Unit,
     onOpenEvent: (UpcomingEvent) -> Unit,
+    onOpenCalendarDate: (LocalDate) -> Unit,
     onUpdateIconBounds: (Map<String, Rect>) -> Unit,
     onLaunchApp: (LaunchableApp, Rect?) -> Boolean,
     onBlurProgressChanged: (Float) -> Unit,
@@ -98,6 +100,7 @@ fun LauncherScreen(
     val slots by gestureSlotsStore.slots.collectAsState()
     val contacts by specialDataRepository.contacts.collectAsState()
     val upcomingEvents by specialDataRepository.events.collectAsState()
+    val eventDots by specialDataRepository.eventDots.collectAsState()
     val clipboardItems by clipboardStore.items.collectAsState()
     val appsByPackage = remember(apps) { apps.distinctBy { it.packageName }.associateBy { it.packageName } }
 
@@ -255,9 +258,10 @@ fun LauncherScreen(
 
     val blurCallback by rememberUpdatedState(onBlurProgressChanged)
     val blurForModal by rememberUpdatedState(modalOpen)
+    var calendarBlur by remember { mutableStateOf(0f) }
     LaunchedEffect(searchProgress, notifyProgress) {
         snapshotFlow {
-            if (blurForModal) 1f else maxOf(searchProgress.value, notifyProgress.value * 0.35f)
+            if (blurForModal) 1f else maxOf(searchProgress.value, notifyProgress.value * 0.35f, calendarBlur)
         }.collect { blurCallback(it) }
     }
 
@@ -524,6 +528,46 @@ fun LauncherScreen(
                 hasIconOverride = ::hasIconOverride,
                 slotIconFor = ::slotIconFor,
                 specialItemsFor = ::specialItemsFor,
+                eventDots = eventDots,
+                onRequestMonthDots = { start, end ->
+                    scope.launch { specialDataRepository.ensureEventDotsForRange(start, end) }
+                },
+                onCalendarBlurChanged = { calendarBlur = it },
+                onOpenCalendarDate = onOpenCalendarDate,
+                editingSlotIndex = editingSlotIndex,
+                onSelectEditSlot = { editingSlotIndex = it },
+                onSwapSlots = { from, to -> gestureSlotsStore.swapSlots(from, to) },
+                onSelectGridPreset = { preset ->
+                    gestureSlotsStore.setGridPreset(preset)
+                    editingSlotIndex?.let { cur ->
+                        if (cur >= preset.slotCount) editingSlotIndex = preset.slotCount - 1
+                    }
+                },
+                onDismissEdit = ::closeModal,
+                inlineEditorContent = editingSlotIndex?.let { index ->
+                    {
+                        GestureSlotEditor(
+                            slot = slots.getOrNull(index) ?: GestureSlot(index),
+                            apps = appsByPackage.values.toList(),
+                            appsByPackage = appsByPackage,
+                            iconFor = ::iconFor,
+                            slotIcon = slots.getOrNull(index)?.let(::slotIconFor),
+                            hazeState = homeHaze,
+                            pendingApp = pendingDropApp,
+                            onAssignApp = { direction, pkg -> gestureSlotsStore.assignApp(index, direction, pkg) },
+                            onAssignSpecial = { direction, special ->
+                                gestureSlotsStore.assignSpecial(index, direction, special)
+                                onRequestSpecialPermission(special)
+                            },
+                            onMoveApp = { from, pkg, to -> gestureSlotsStore.moveApp(index, from, pkg, to) },
+                            onRemoveApp = { direction, pkg -> gestureSlotsStore.removeApp(index, direction, pkg) },
+                            onClearDirection = { direction -> gestureSlotsStore.clearDirection(index, direction) },
+                            onSetSlotIcon = { icon -> gestureSlotsStore.setSlotIcon(index, icon) },
+                            onClearSlot = { gestureSlotsStore.clearSlot(index) },
+                            onDismiss = ::closeModal,
+                        )
+                    }
+                },
                 onLaunch = { app, bounds ->
                     val origin = slotBounds.entries.firstOrNull { it.value == bounds }?.key
                     if (origin != null) {
@@ -546,8 +590,11 @@ fun LauncherScreen(
                         translationY = notify * 18.dp.toPx()
                     }
                     .then(
-                        if (overlayOpen) Modifier.clearAndSetSemantics { hideFromAccessibility() }
-                        else Modifier,
+                        if (searchVisible || settingsOpen || optionsApp != null) {
+                            Modifier.clearAndSetSemantics { hideFromAccessibility() }
+                        } else {
+                            Modifier
+                        },
                     ),
             )
         }
@@ -617,29 +664,6 @@ fun LauncherScreen(
                     aiSettingsStore.save(it)
                     closeModal()
                 },
-                onDismiss = ::closeModal,
-            )
-        }
-
-        editingSlotIndex?.let { index ->
-            GestureSlotEditor(
-                slot = slots.getOrNull(index) ?: GestureSlot(index),
-                apps = appsByPackage.values.toList(),
-                appsByPackage = appsByPackage,
-                iconFor = ::iconFor,
-                slotIcon = slots.getOrNull(index)?.let(::slotIconFor),
-                hazeState = homeHaze,
-                pendingApp = pendingDropApp,
-                onAssignApp = { direction, pkg -> gestureSlotsStore.assignApp(index, direction, pkg) },
-                onAssignSpecial = { direction, special ->
-                    gestureSlotsStore.assignSpecial(index, direction, special)
-                    onRequestSpecialPermission(special)
-                },
-                onMoveApp = { from, pkg, to -> gestureSlotsStore.moveApp(index, from, pkg, to) },
-                onRemoveApp = { direction, pkg -> gestureSlotsStore.removeApp(index, direction, pkg) },
-                onClearDirection = { direction -> gestureSlotsStore.clearDirection(index, direction) },
-                onSetSlotIcon = { icon -> gestureSlotsStore.setSlotIcon(index, icon) },
-                onClearSlot = { gestureSlotsStore.clearSlot(index) },
                 onDismiss = ::closeModal,
             )
         }

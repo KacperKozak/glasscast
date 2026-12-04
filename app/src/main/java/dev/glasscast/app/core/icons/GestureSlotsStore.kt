@@ -186,6 +186,18 @@ class GestureSlotsStore(context: Context) {
         updateSlot(slotIndex) { GestureSlot(index = slotIndex) }
     }
 
+    fun swapSlots(fromIndex: Int, toIndex: Int) {
+        if (fromIndex == toIndex || fromIndex < 0 || toIndex < 0) return
+        val current = _slots.value.toMutableList()
+        val maxIdx = maxOf(fromIndex, toIndex)
+        while (current.size <= maxIdx) current.add(GestureSlot(current.size))
+        val fromSlot = current[fromIndex]
+        val toSlot = current[toIndex]
+        current[fromIndex] = toSlot.copy(index = fromIndex)
+        current[toIndex] = fromSlot.copy(index = toIndex)
+        saveSlots(current)
+    }
+
     private fun ensureSlotCapacity(required: Int) {
         val current = _slots.value
         if (current.size >= required) return

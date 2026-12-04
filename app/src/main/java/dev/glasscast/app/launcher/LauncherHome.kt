@@ -14,6 +14,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,7 +26,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -37,12 +41,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,6 +84,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
@@ -93,6 +100,7 @@ import dev.glasscast.app.core.icons.GestureSlot
 import dev.glasscast.app.core.icons.GridPreset
 import dev.glasscast.app.core.icons.SlotDirection
 import dev.glasscast.app.core.icons.SpecialDirectionType
+import dev.glasscast.app.ui.theme.GlassChip
 import dev.glasscast.app.ui.theme.GlassColors
 import dev.glasscast.app.ui.theme.GlassIconButton
 import dev.glasscast.app.ui.theme.GlassPill
@@ -136,6 +144,16 @@ internal fun LauncherHome(
     hasIconOverride: (LaunchableApp) -> Boolean,
     slotIconFor: (GestureSlot) -> ImageVector?,
     specialItemsFor: (SpecialDirectionType) -> List<SpecialGestureItem>,
+    eventDots: Map<LocalDate, List<Int>>,
+    onRequestMonthDots: (LocalDate, LocalDate) -> Unit,
+    onCalendarBlurChanged: (Float) -> Unit,
+    onOpenCalendarDate: (LocalDate) -> Unit,
+    editingSlotIndex: Int?,
+    onSelectEditSlot: (Int) -> Unit,
+    onSwapSlots: (Int, Int) -> Unit,
+    onSelectGridPreset: (GridPreset) -> Unit,
+    onDismissEdit: () -> Unit,
+    inlineEditorContent: (@Composable () -> Unit)?,
     onLaunch: (LaunchableApp, Rect?) -> Unit,
     onEditSlot: (Int) -> Unit,
     onReportSlotBounds: (Int, GestureSlot, Rect) -> Unit,
@@ -143,7 +161,8 @@ internal fun LauncherHome(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var drag by remember(gridPreset) { mutableStateOf<SlotDrag?>(null) }
+    val isEditing = editingSlotIndex != null
+    var drag by remember(gridPreset, isEditing) { mutableStateOf<SlotDrag?>(null) }
     var overlayBounds by remember { mutableStateOf(ComposeRect.Zero) }
     val clusterAlpha by animateFloatAsState(
         targetValue = if (drag == null) 1f else 0.14f,
@@ -155,64 +174,144 @@ internal fun LauncherHome(
         animationSpec = tween(durationMillis = 120),
         label = "searchPillAlpha",
     )
+    val topChromeAlpha by animateFloatAsState(
+        targetValue = if (isEditing) 0f else 1f,
+        animationSpec = tween(durationMillis = 180),
+        label = "topChromeAlpha",
+    )
     Box(
         modifier
             .fillMaxSize()
             .statusBarsPadding()
             .navigationBarsPadding()
-            .onGloballyPositioned { overlayBounds = it.boundsInRoot() },
+            .onGloballyPositioned { overlayBounds = it.boundsInRoot() }
+            .then(
+                if (isEditing) {
+                    Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismissEdit,
+                    )
+                } else {
+                    Modifier
+                },
+            ),
     ) {
-        HomeClock(
-            Modifier
-                .align(Alignment.TopStart)
-                .fillMaxWidth()
-                .padding(start = 22.dp, end = 22.dp, top = 64.dp),
-        )
-        GlassIconButton(
-            icon = PhosphorIcons.Regular.GearSix,
-            contentDescription = "Settings",
-            onClick = onOpenSettings,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(end = 22.dp, top = 10.dp),
-        )
+        if (topChromeAlpha > 0.01f) {
+            HomeClock(
+                eventDots = eventDots,
+                onRequestMonthDots = onRequestMonthDots,
+                onCalendarBlurChanged = onCalendarBlurChanged,
+                onOpenCalendarDate = onOpenCalendarDate,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .padding(start = 22.dp, end = 22.dp, top = 64.dp)
+                    .graphicsLayer { alpha = topChromeAlpha },
+            )
+            GlassIconButton(
+                icon = PhosphorIcons.Regular.GearSix,
+                contentDescription = "Settings",
+                onClick = onOpenSettings,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = 22.dp, top = 10.dp)
+                    .graphicsLayer { alpha = topChromeAlpha },
+            )
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
+                .then(if (isEditing) Modifier.imePadding() else Modifier)
                 .padding(bottom = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            if (isEditing && inlineEditorContent != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 14.dp),
+                ) {
+                    inlineEditorContent()
+                }
+            }
             GestureSlotsCluster(
-                gridPreset, slots, appsByPackage, iconFor, slotIconFor,
-                specialItemsFor, overlayBounds,
-                onLaunch, onEditSlot, onReportSlotBounds,
+                gridPreset = gridPreset,
+                slots = slots,
+                appsByPackage = appsByPackage,
+                iconFor = iconFor,
+                slotIconFor = slotIconFor,
+                specialItemsFor = specialItemsFor,
+                overlayBounds = overlayBounds,
+                editingSlotIndex = editingSlotIndex,
+                onSelectEditSlot = onSelectEditSlot,
+                onSwapSlots = onSwapSlots,
+                onLaunch = onLaunch,
+                onEditSlot = onEditSlot,
+                onReportSlotBounds = onReportSlotBounds,
                 onDrag = { drag = it },
                 modifier = Modifier.graphicsLayer { alpha = clusterAlpha },
             )
-            Spacer(Modifier.height(42.dp))
-            HomeSearchHint(
-                onOpenSearch,
-                modifier = Modifier.graphicsLayer { alpha = searchPillAlpha },
-            )
-        }
-        drag?.let { active ->
-            val slot = slots.getOrNull(active.slotIndex)
-            if (slot != null) {
-                val centerApp = slot.centerPackage?.let(appsByPackage::get)
-                val centerIcon = centerApp?.let(iconFor) ?: slotIconFor(slot) ?: PhosphorIcons.Regular.Folder
-                DirectionalPreview(
-                    slot, active, centerIcon,
-                    centerApp?.takeUnless(hasIconOverride)?.icon,
-                    appsByPackage, iconFor, hasIconOverride, specialItemsFor, Modifier.matchParentSize(),
+            Spacer(Modifier.height(if (isEditing) 18.dp else 42.dp))
+            if (isEditing) {
+                InlineGridPresetRow(
+                    selected = gridPreset,
+                    onSelect = onSelectGridPreset,
                 )
+            } else {
+                HomeSearchHint(
+                    onOpenSearch,
+                    modifier = Modifier.graphicsLayer { alpha = searchPillAlpha },
+                )
+            }
+        }
+        if (!isEditing) {
+            drag?.let { active ->
+                val slot = slots.getOrNull(active.slotIndex)
+                if (slot != null) {
+                    val centerApp = slot.centerPackage?.let(appsByPackage::get)
+                    val centerIcon = centerApp?.let(iconFor) ?: slotIconFor(slot) ?: PhosphorIcons.Regular.Folder
+                    DirectionalPreview(
+                        slot, active, centerIcon,
+                        centerApp?.takeUnless(hasIconOverride)?.icon,
+                        appsByPackage, iconFor, hasIconOverride, specialItemsFor, Modifier.matchParentSize(),
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun HomeClock(modifier: Modifier = Modifier) {
+private fun InlineGridPresetRow(
+    selected: GridPreset,
+    onSelect: (GridPreset) -> Unit,
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GridPreset.entries.forEach { preset ->
+            GlassChip(
+                label = preset.label,
+                selected = preset == selected,
+                compact = true,
+                onClick = { onSelect(preset) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeClock(
+    eventDots: Map<LocalDate, List<Int>>,
+    onRequestMonthDots: (LocalDate, LocalDate) -> Unit,
+    onCalendarBlurChanged: (Float) -> Unit,
+    onOpenCalendarDate: (LocalDate) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val now by produceState(ZonedDateTime.now()) {
         while (true) {
             value = ZonedDateTime.now()
@@ -233,14 +332,28 @@ private fun HomeClock(modifier: Modifier = Modifier) {
             modifier = Modifier.padding(start = 2.dp),
         )
         Spacer(Modifier.height(26.dp))
-        HomeCalendar(today, locale)
+        HomeCalendar(
+            today = today,
+            locale = locale,
+            eventDots = eventDots,
+            onRequestMonthDots = onRequestMonthDots,
+            onMonthProgressChanged = onCalendarBlurChanged,
+            onOpenCalendarDate = onOpenCalendarDate,
+        )
     }
 }
 
 private enum class CalendarDragAxis { HORIZONTAL_WEEK, VERTICAL_MONTH, HORIZONTAL_PAGE }
 
 @Composable
-private fun HomeCalendar(today: LocalDate, locale: Locale) {
+private fun HomeCalendar(
+    today: LocalDate,
+    locale: Locale,
+    eventDots: Map<LocalDate, List<Int>>,
+    onRequestMonthDots: (LocalDate, LocalDate) -> Unit,
+    onMonthProgressChanged: (Float) -> Unit,
+    onOpenCalendarDate: (LocalDate) -> Unit,
+) {
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     // 0f = minimal (active day only on left), 1f = full 1-week strip
@@ -252,8 +365,16 @@ private fun HomeCalendar(today: LocalDate, locale: Locale) {
     var monthOffset by remember { mutableStateOf(0) }
     var calendarMotion by remember { mutableStateOf<Job?>(null) }
 
+    val blurCallback by rememberUpdatedState(onMonthProgressChanged)
+    LaunchedEffect(monthProgress) {
+        snapshotFlow { monthProgress.value }.collect { blurCallback(it) }
+    }
+
     val displayedMonth = remember(today, monthOffset) {
         YearMonth.from(today).plusMonths(monthOffset.toLong())
+    }
+    LaunchedEffect(displayedMonth) {
+        onRequestMonthDots(displayedMonth.atDay(1).minusDays(7), displayedMonth.atEndOfMonth().plusDays(7))
     }
     val monthWeeks = remember(displayedMonth) {
         val firstDay = displayedMonth.atDay(1)
@@ -497,8 +618,8 @@ private fun HomeCalendar(today: LocalDate, locale: Locale) {
         )
         Spacer(Modifier.height(10.dp))
 
-        val collapsedHeight = 64.dp
-        val fullMonthHeight = 24.dp + 44.dp * monthWeeks.size
+        val collapsedHeight = 70.dp
+        val fullMonthHeight = 24.dp + 48.dp * monthWeeks.size
         val containerHeight = lerp(collapsedHeight, fullMonthHeight, mp)
 
         Box(
@@ -515,6 +636,8 @@ private fun HomeCalendar(today: LocalDate, locale: Locale) {
                     today = today,
                     locale = locale,
                     weekExpansion = effectiveWeek,
+                    eventDots = eventDots,
+                    onClickDate = onOpenCalendarDate,
                     modifier = Modifier.graphicsLayer {
                         alpha = (1f - mp * 1.4f).coerceIn(0f, 1f)
                     },
@@ -527,6 +650,8 @@ private fun HomeCalendar(today: LocalDate, locale: Locale) {
                     weeks = monthWeeks,
                     today = today,
                     locale = locale,
+                    eventDots = eventDots,
+                    onClickDate = onOpenCalendarDate,
                     modifier = Modifier.graphicsLayer {
                         alpha = monthAlpha
                         translationX = monthPageOffset.value
@@ -543,24 +668,44 @@ private fun Modifier.todayDayBadge(): Modifier = this
     .border(1.dp, Color.White.copy(alpha = 0.22f), GlassShapes.Pill)
 
 @Composable
+private fun CalendarEventDots(colors: List<Int>, alpha: Float = 1f) {
+    Row(
+        modifier = Modifier.height(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        colors.take(3).forEach { colorInt ->
+            Box(
+                Modifier
+                    .size(4.dp)
+                    .background(Color(colorInt).copy(alpha = 0.92f * alpha), CircleShape),
+            )
+        }
+    }
+}
+
+@Composable
 private fun CollapsedWeekStrip(
     monday: LocalDate,
     today: LocalDate,
     locale: Locale,
     weekExpansion: Float,
+    eventDots: Map<LocalDate, List<Int>>,
+    onClickDate: (LocalDate) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val todayIndex = (today.dayOfWeek.value - 1).coerceIn(0, 6)
-    BoxWithConstraints(modifier.fillMaxWidth().height(64.dp)) {
+    BoxWithConstraints(modifier.fillMaxWidth().height(70.dp)) {
         val cellWidthPx = with(androidx.compose.ui.platform.LocalDensity.current) { (maxWidth / 7f).toPx() }
         Row(Modifier.fillMaxWidth()) {
             repeat(7) { index ->
                 val date = monday.plusDays(index.toLong())
                 val isToday = date == today
+                val dots = eventDots[date].orEmpty()
                 Box(
                     Modifier
                         .weight(1f)
-                        .height(64.dp)
+                        .height(70.dp)
                         .graphicsLayer {
                             if (isToday) {
                                 // Slide active day smoothly to the left edge when collapsing to minimal mode.
@@ -578,13 +723,15 @@ private fun CollapsedWeekStrip(
                         Modifier
                             .width(40.dp)
                             .then(if (isToday) Modifier.todayDayBadge() else Modifier)
-                            .padding(vertical = 9.dp)
+                            .clip(GlassShapes.Pill)
+                            .clickable(enabled = isToday || weekExpansion > 0.5f) { onClickDate(date) }
+                            .padding(vertical = 8.dp)
                             .clearAndSetSemantics {
                                 contentDescription = date.format(DateTimeFormatter.ofPattern("EEEE, MMMM d", locale))
                                 selected = isToday
                             },
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
                         Text(
                             date.dayOfWeek.getDisplayName(TextStyle.NARROW_STANDALONE, locale),
@@ -600,6 +747,7 @@ private fun CollapsedWeekStrip(
                             fontSize = 15.sp,
                             fontWeight = if (isToday) FontWeight.SemiBold else FontWeight.Light,
                         )
+                        CalendarEventDots(dots)
                     }
                 }
             }
@@ -613,6 +761,8 @@ private fun FullMonthGrid(
     weeks: List<LocalDate>,
     today: LocalDate,
     locale: Locale,
+    eventDots: Map<LocalDate, List<Int>>,
+    onClickDate: (LocalDate) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.fillMaxWidth()) {
@@ -630,32 +780,43 @@ private fun FullMonthGrid(
             }
         }
         weeks.forEach { monday ->
-            Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
                 repeat(7) { index ->
                     val date = monday.plusDays(index.toLong())
                     val isToday = date == today
                     val inMonth = YearMonth.from(date) == month
-                    Box(Modifier.weight(1f).height(44.dp), contentAlignment = Alignment.Center) {
-                        Box(
+                    val dots = eventDots[date].orEmpty()
+                    Box(Modifier.weight(1f).height(48.dp), contentAlignment = Alignment.Center) {
+                        Column(
                             Modifier
-                                .size(34.dp)
-                                .then(if (isToday) Modifier.todayDayBadge() else Modifier)
-                                .clearAndSetSemantics {
-                                    contentDescription = date.format(DateTimeFormatter.ofPattern("EEEE, MMMM d", locale))
-                                    selected = isToday
-                                },
-                            contentAlignment = Alignment.Center,
+                                .clip(GlassShapes.Tile)
+                                .clickable { onClickDate(date) }
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            Text(
-                                date.dayOfMonth.toString(),
-                                color = when {
-                                    isToday -> GlassColors.TextPrimary
-                                    inMonth -> GlassColors.TextPrimary.copy(alpha = 0.82f)
-                                    else -> GlassColors.TextPrimary.copy(alpha = 0.26f)
-                                },
-                                fontSize = 14.sp,
-                                fontWeight = if (isToday) FontWeight.SemiBold else FontWeight.Light,
-                            )
+                            Box(
+                                Modifier
+                                    .size(32.dp)
+                                    .then(if (isToday) Modifier.todayDayBadge() else Modifier)
+                                    .clearAndSetSemantics {
+                                        contentDescription = date.format(DateTimeFormatter.ofPattern("EEEE, MMMM d", locale))
+                                        selected = isToday
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    date.dayOfMonth.toString(),
+                                    color = when {
+                                        isToday -> GlassColors.TextPrimary
+                                        inMonth -> GlassColors.TextPrimary.copy(alpha = 0.82f)
+                                        else -> GlassColors.TextPrimary.copy(alpha = 0.26f)
+                                    },
+                                    fontSize = 14.sp,
+                                    fontWeight = if (isToday) FontWeight.SemiBold else FontWeight.Light,
+                                )
+                            }
+                            CalendarEventDots(dots, alpha = if (inMonth) 1f else 0.35f)
                         }
                     }
                 }
@@ -689,13 +850,31 @@ private fun GestureSlotsCluster(
     slotIconFor: (GestureSlot) -> ImageVector?,
     specialItemsFor: (SpecialDirectionType) -> List<SpecialGestureItem>,
     overlayBounds: ComposeRect,
+    editingSlotIndex: Int?,
+    onSelectEditSlot: (Int) -> Unit,
+    onSwapSlots: (Int, Int) -> Unit,
     onLaunch: (LaunchableApp, Rect?) -> Unit,
     onEditSlot: (Int) -> Unit,
     onReportSlotBounds: (Int, GestureSlot, Rect) -> Unit,
     onDrag: (SlotDrag?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+    val isEditing = editingSlotIndex != null
+    val haptic = LocalHapticFeedback.current
+    var clusterOrigin by remember { mutableStateOf(Offset.Zero) }
+    val slotRects = remember(gridPreset) { mutableStateMapOf<Int, ComposeRect>() }
+    var draggingSlotIndex by remember(isEditing, gridPreset) { mutableStateOf<Int?>(null) }
+    var dragPointerRoot by remember { mutableStateOf(Offset.Zero) }
+    var hoveredSwapIndex by remember { mutableStateOf<Int?>(null) }
+    val swapCallback by rememberUpdatedState(onSwapSlots)
+    val selectCallback by rememberUpdatedState(onSelectEditSlot)
+
+    BoxWithConstraints(
+        modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { clusterOrigin = it.positionInRoot() },
+        contentAlignment = Alignment.Center,
+    ) {
         val columns = gridPreset.columns
         val clusterWidth = maxWidth * 0.78f
         val gap = 14.dp
@@ -707,7 +886,94 @@ private fun GestureSlotsCluster(
                     repeat(columns) { column ->
                         val index = row * columns + column
                         val slot = slots.getOrNull(index) ?: GestureSlot(index)
-                        if (slot.isEmpty && slot.iconId == null) {
+                        val isSelectedEdit = editingSlotIndex == index
+                        val isHoveredSwap = hoveredSwapIndex == index && draggingSlotIndex != null && draggingSlotIndex != index
+                        val isBeingDragged = draggingSlotIndex == index
+                        val primary = slot.primaryPackage?.let(appsByPackage::get)
+                        val isFolder = slot.hasDirectionalApps() || slot.iconId != null
+                        val resolvedIcon = slotIconFor(slot) ?: if (isFolder) PhosphorIcons.Regular.Folder
+                            else primary?.let(iconFor) ?: PhosphorIcons.Regular.Folder
+                        val resolvedBitmap = if (isFolder) null else primary?.icon
+
+                        if (isEditing) {
+                            var tileOrigin by remember { mutableStateOf(Offset.Zero) }
+                            val cellDecoration = when {
+                                isHoveredSwap -> Modifier.tintedGlass(GlassShapes.Tile, GlassColors.Accent, 1.15f)
+                                isSelectedEdit -> Modifier
+                                    .tintedGlass(GlassShapes.Tile, GlassColors.Accent, 0.75f)
+                                    .border(1.5.dp, GlassColors.Accent.copy(alpha = 0.85f), GlassShapes.Tile)
+                                else -> Modifier.border(1.dp, Color.White.copy(alpha = 0.12f), GlassShapes.Tile)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(cellSize)
+                                    .onGloballyPositioned {
+                                        tileOrigin = it.positionInRoot()
+                                        slotRects[index] = it.boundsInRoot()
+                                    }
+                                    .then(cellDecoration)
+                                    .graphicsLayer { alpha = if (isBeingDragged) 0.28f else 1f }
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        selectCallback(index)
+                                    }
+                                    .pointerInput(index, slot.isEmpty && slot.iconId == null) {
+                                        detectDragGestures(
+                                            onDragStart = { localOffset ->
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                draggingSlotIndex = index
+                                                dragPointerRoot = tileOrigin + localOffset
+                                                hoveredSwapIndex = index
+                                            },
+                                            onDrag = { change, _ ->
+                                                change.consume()
+                                                val rootPt = tileOrigin + change.position
+                                                dragPointerRoot = rootPt
+                                                val hit = slotRects.entries.firstOrNull { it.value.contains(rootPt) }?.key
+                                                if (hit != hoveredSwapIndex) {
+                                                    hoveredSwapIndex = hit
+                                                    if (hit != null && hit != index) {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    }
+                                                }
+                                            },
+                                            onDragEnd = {
+                                                val from = draggingSlotIndex
+                                                val to = hoveredSwapIndex
+                                                draggingSlotIndex = null
+                                                hoveredSwapIndex = null
+                                                if (from != null && to != null && from != to) {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    swapCallback(from, to)
+                                                    selectCallback(to)
+                                                }
+                                            },
+                                            onDragCancel = {
+                                                draggingSlotIndex = null
+                                                hoveredSwapIndex = null
+                                            },
+                                        )
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (slot.isEmpty && slot.iconId == null) {
+                                    Box(
+                                        Modifier.size(8.dp)
+                                            .background(
+                                                if (isSelectedEdit) GlassColors.Accent else GlassColors.TextPrimary.copy(alpha = 0.34f),
+                                                CircleShape,
+                                            ),
+                                    )
+                                } else {
+                                    LauncherAppIcon(
+                                        bitmap = resolvedBitmap,
+                                        fallback = resolvedIcon,
+                                        modifier = Modifier.size(if (isFolder) iconSize * 0.78f else iconSize),
+                                        tint = if (isSelectedEdit) GlassColors.Accent else GlassColors.TextPrimary,
+                                    )
+                                }
+                            }
+                        } else if (slot.isEmpty && slot.iconId == null) {
                             Box(
                                 Modifier.size(cellSize)
                                     .clickable(onClickLabel = "Edit folder") { onEditSlot(index) }
@@ -720,14 +986,11 @@ private fun GestureSlotsCluster(
                                 )
                             }
                         } else {
-                            val primary = slot.primaryPackage?.let(appsByPackage::get)
-                            val isFolder = slot.hasDirectionalApps() || slot.iconId != null
                             GestureSlotTile(
                                 slot = slot,
                                 label = if (isFolder) "Folder #${index + 1}" else primary?.label ?: "Folder #${index + 1}",
-                                icon = slotIconFor(slot) ?: if (isFolder) PhosphorIcons.Regular.Folder
-                                    else primary?.let(iconFor) ?: PhosphorIcons.Regular.Folder,
-                                bitmap = if (isFolder) null else primary?.icon,
+                                icon = resolvedIcon,
+                                bitmap = resolvedBitmap,
                                 isFolder = isFolder,
                                 cellSize = cellSize,
                                 iconSize = iconSize,
@@ -742,6 +1005,43 @@ private fun GestureSlotsCluster(
                             )
                         }
                     }
+                }
+            }
+        }
+
+        // Floating dragged folder ghost while reordering in inline edit mode.
+        val draggedIdx = draggingSlotIndex
+        if (isEditing && draggedIdx != null) {
+            val draggedSlot = slots.getOrNull(draggedIdx) ?: GestureSlot(draggedIdx)
+            val primary = draggedSlot.primaryPackage?.let(appsByPackage::get)
+            val isFolder = draggedSlot.hasDirectionalApps() || draggedSlot.iconId != null
+            val ghostIcon = slotIconFor(draggedSlot) ?: if (isFolder) PhosphorIcons.Regular.Folder
+                else primary?.let(iconFor) ?: PhosphorIcons.Regular.Folder
+            val ghostBitmap = if (isFolder) null else primary?.icon
+            val localOffset = dragPointerRoot - clusterOrigin
+            val halfPx = with(androidx.compose.ui.platform.LocalDensity.current) { (cellSize / 2).toPx() }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .offset {
+                        IntOffset(
+                            (localOffset.x - halfPx).roundToInt(),
+                            (localOffset.y - halfPx).roundToInt(),
+                        )
+                    }
+                    .size(cellSize)
+                    .tintedGlass(GlassShapes.Tile, GlassColors.Accent, 1.15f),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (draggedSlot.isEmpty && draggedSlot.iconId == null) {
+                    Box(Modifier.size(8.dp).background(GlassColors.Accent, CircleShape))
+                } else {
+                    LauncherAppIcon(
+                        bitmap = ghostBitmap,
+                        fallback = ghostIcon,
+                        modifier = Modifier.size(if (isFolder) iconSize * 0.78f else iconSize),
+                        tint = GlassColors.Accent,
+                    )
                 }
             }
         }
@@ -818,9 +1118,8 @@ private fun GestureSlotTile(
                 val dragSlop = 22.dp.toPx()
                 val unlockDeadzone = 16.dp.toPx()
                 val maxPullPx = 10.dp.toPx()
-                val flickThreshold = 900.dp.toPx()
-                val deepDragStart = 72.dp.toPx()
-                val stepDistance = 64.dp.toPx()
+                val pitchPx = 68.dp.toPx()
+                val safePadPx = 37.dp.toPx()
                 val maxSideCancelPx = 175.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown()
@@ -893,8 +1192,8 @@ private fun GestureSlotTile(
                                     direction = dir,
                                     count = countForDir,
                                     rootSize = IntSize(ob.width.roundToInt(), ob.height.roundToInt()),
-                                    pitch = 68.dp.toPx(),
-                                    safePad = 37.dp.toPx(),
+                                    pitch = pitchPx,
+                                    safePad = safePadPx,
                                 )
                                 val shouldUnlock = if (previewRevealed && layoutForDir.isWrapped) {
                                     distance < unlockDeadzone || along < -14.dp.toPx()
@@ -906,9 +1205,11 @@ private fun GestureSlotTile(
                                 }
                             }
 
+                            var justRevealed = false
                             if (dragged && !previewRevealed && change.pressed) {
                                 if (change.uptimeMillis - dragStartTimeMs >= ChainRevealDelayMillis) {
                                     previewRevealed = true
+                                    justRevealed = true
                                     pullTarget = Offset.Zero
                                 } else {
                                     // Subtle tactile pull on the folder icon during a fast flick before the chain blooms.
@@ -926,11 +1227,8 @@ private fun GestureSlotTile(
                             val nextAim = lockedDirection?.let { direction ->
                                 val alongAxis = displacement.axisProjection(direction).coerceAtLeast(0f)
                                 val perpAxis = displacement.perpProjection(direction)
-                                val fast = !previewRevealed || elapsed < SlotFlickMillis ||
-                                    (!change.pressed && change.uptimeMillis - lastMoveTime <= 40L &&
-                                        tracker.calculateVelocity().let {
-                                            Offset(it.x, it.y).axisProjection(direction) > flickThreshold
-                                        })
+                                // Fast flick only while the chain hasn't bloomed yet; once revealed, select immediately.
+                                val fast = !previewRevealed
                                 val specialType = slot.specialFor(direction)
                                 val appsCount = if (specialType != null) {
                                     specialItemsProvider(specialType).size
@@ -944,8 +1242,8 @@ private fun GestureSlotTile(
                                     direction = direction,
                                     count = appsCount,
                                     rootSize = IntSize(ob.width.roundToInt(), ob.height.roundToInt()),
-                                    pitch = 68.dp.toPx(),
-                                    safePad = 37.dp.toPx(),
+                                    pitch = pitchPx,
+                                    safePad = safePadPx,
                                 )
                                 val step = when {
                                     appsCount <= 0 -> -1
@@ -964,13 +1262,14 @@ private fun GestureSlotTile(
                                         if (nearestDist > 130.dp.toPx()) -1 else nearestIdx
                                     }
                                     else -> {
-                                        val maxAlong = deepDragStart + maxOf(appsCount - 1, 0) * stepDistance + stepDistance * 1.1f
+                                        // Exact visual midpoint boundaries: item i is centered at (i + 1) * pitchPx.
+                                        val maxAlong = (appsCount + 0.85f) * pitchPx
                                         val canceledByDistance = alongAxis > maxAlong || perpAxis > maxSideCancelPx
                                         when {
                                             canceledByDistance -> -1
-                                            alongAxis <= deepDragStart -> 0
-                                            else -> (1 + ((alongAxis - deepDragStart) / stepDistance).toInt())
-                                                .coerceAtMost((appsCount - 1).coerceAtLeast(0))
+                                            alongAxis < pitchPx * 1.5f -> 0
+                                            else -> ((alongAxis - pitchPx * 0.5f) / pitchPx).toInt()
+                                                .coerceIn(0, (appsCount - 1).coerceAtLeast(0))
                                         }
                                     }
                                 }
@@ -978,8 +1277,8 @@ private fun GestureSlotTile(
                             }
                             val changedAim = aim != nextAim
                             aim = nextAim
-                            if (previewRevealed && (changedAim || !change.pressed)) {
-                                if (changedAim && aim != null && change.pressed) {
+                            if (previewRevealed && (justRevealed || changedAim || !change.pressed)) {
+                                if ((justRevealed || changedAim) && aim != null && change.pressed) {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 }
                                 if (change.pressed) {
