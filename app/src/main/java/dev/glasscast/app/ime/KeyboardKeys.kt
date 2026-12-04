@@ -1,0 +1,511 @@
+package dev.glasscast.app.ime
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.adamglin.PhosphorIcons
+import com.adamglin.phosphoricons.Regular
+import com.adamglin.phosphoricons.regular.ArrowElbowDownLeft
+import com.adamglin.phosphoricons.regular.Backspace
+import dev.glasscast.app.ui.theme.GlassColors
+import dev.glasscast.app.ui.theme.GlassShapes
+import dev.glasscast.app.ui.theme.keyFace
+import dev.glasscast.app.ui.theme.tintedGlass
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+
+internal val KeyHeight: Dp = 46.dp
+internal val KeyGap: Dp = 5.dp
+internal val KeyRowGap: Dp = 8.dp
+
+internal data class KeyOverlayState(
+    val title: String,
+    val options: List<String>,
+    val selectedIndex: Int,
+)
+
+/**
+ * Floating keycap face: borderless translucent fill that lifts and glows softly while pressed.
+ */
+@Composable
+internal fun Modifier.keyCap(pressed: Boolean, fill: Color): Modifier {
+    val lift by animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = tween(if (pressed) 50 else 160),
+        label = "Key lift",
+    )
+    // Draw-only lift: unlike graphicsLayer scaling, this never alters pointer coordinates,
+    // so swipe/drag thresholds in the gesture keys stay exactly as specified.
+    return this
+        .drawWithContent {
+            if (lift > 0f) {
+                val spread = 3.dp.toPx()
+                drawRoundRect(
+                    color = GlassColors.Accent.copy(alpha = 0.14f * lift),
+                    topLeft = Offset(-spread, -spread),
+                    size = Size(size.width + spread * 2, size.height + spread * 2),
+                    cornerRadius = CornerRadius(12.dp.toPx() + spread),
+                )
+            }
+            val s = 1f + 0.045f * lift
+            scale(s) { this@drawWithContent.drawContent() }
+        }
+        .keyFace(lerp(fill, GlassColors.KeyPressed, lift))
+}
+
+@Composable
+internal fun KeyLabel(text: String, fontSize: TextUnit = 19.sp, color: Color = GlassColors.TextPrimary) {
+    Text(
+        text = text,
+        color = color,
+        fontSize = fontSize,
+        fontWeight = FontWeight.Normal,
+        maxLines = 1,
+    )
+}
+
+@Composable
+internal fun KeyIcon(
+    icon: ImageVector,
+    contentDescription: String?,
+    tint: Color = GlassColors.TextPrimary.copy(alpha = 0.86f),
+) {
+    Icon(icon, contentDescription, tint = tint, modifier = Modifier.size(20.dp))
+}
+
+/** Plain tap key with the shared floating keycap press feedback. */
+@Composable
+internal fun SimpleKeyCap(
+    label: String,
+    modifier: Modifier = Modifier,
+    bgColor: Color = GlassColors.KeyBg,
+    textColor: Color = GlassColors.TextPrimary,
+    fontSize: Int = 19,
+    onClick: () -> Unit,
+) {
+    ActionKey(modifier = modifier, bgColor = bgColor, onClick = onClick) {
+        KeyLabel(label, fontSize.sp, textColor)
+    }
+}
+
+@Composable
+internal fun ActionKey(
+    modifier: Modifier = Modifier,
+    bgColor: Color = GlassColors.KeyActionBg,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    Box(
+        modifier = modifier
+            .keyCap(pressed, bgColor)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
+    }
+}
+
+/** Accent-tinted glass Enter key. */
+@Composable
+internal fun EnterKey(modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    Box(
+        modifier = modifier
+            .keyCap(pressed, Color.Transparent)
+            .tintedGlass(GlassShapes.Key, GlassColors.Accent, 0.8f)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        KeyIcon(PhosphorIcons.Regular.ArrowElbowDownLeft, "Enter", tint = GlassColors.Accent)
+    }
+}
+
+@Composable
+internal fun KeyRow(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(KeyGap), content = content)
+}
+
+/**
+ * 3x3 Numpad layout flanked by quick math & punctuation symbols.
+ */
+@Composable
+internal fun NumpadSection(
+    onKey: (String) -> Unit,
+    onBackspaceTap: () -> Unit,
+    onEnter: () -> Unit,
+    onSwitchToAbc: () -> Unit,
+) {
+    @Composable
+    fun RowScope.Symbol(label: String, weight: Float = 0.95f) = SimpleKeyCap(
+        label,
+        Modifier.weight(weight).height(KeyHeight),
+        bgColor = GlassColors.KeyActionBg,
+        textColor = GlassColors.TextPrimary.copy(alpha = 0.8f),
+        onClick = { onKey(label) },
+    )
+
+    @Composable
+    fun RowScope.Digit(label: String, weight: Float = 1.2f) =
+        SimpleKeyCap(label, Modifier.weight(weight).height(KeyHeight), fontSize = 22, onClick = { onKey(label) })
+
+    Column(verticalArrangement = Arrangement.spacedBy(KeyRowGap)) {
+        // Row 1: @  #  |  1 2 3  |  +
+        KeyRow { Symbol("@"); Symbol("#"); Digit("1"); Digit("2"); Digit("3"); Symbol("+", 1.0f) }
+        // Row 2: (  )  |  4 5 6  |  -
+        KeyRow { Symbol("("); Symbol(")"); Digit("4"); Digit("5"); Digit("6"); Symbol("-", 1.0f) }
+        // Row 3: !  ?  |  7 8 9  |  *
+        KeyRow { Symbol("!"); Symbol("?"); Digit("7"); Digit("8"); Digit("9"); Symbol("*", 1.0f) }
+        // Row 4: ABC  /  |  .  0  ⌫  |  Enter
+        KeyRow {
+            SimpleKeyCap(
+                "ABC",
+                Modifier.weight(1.1f).height(KeyHeight),
+                bgColor = GlassColors.KeyActionBg,
+                textColor = GlassColors.TextMuted,
+                fontSize = 13,
+                onClick = onSwitchToAbc,
+            )
+            Symbol("/", 0.8f)
+            Symbol(".", 1.0f)
+            Digit("0", 1.4f)
+            ActionKey(modifier = Modifier.weight(1.1f).height(KeyHeight), onClick = onBackspaceTap) {
+                KeyIcon(PhosphorIcons.Regular.Backspace, "Backspace")
+            }
+            EnterKey(Modifier.weight(1.1f).height(KeyHeight), onClick = onEnter)
+        }
+    }
+}
+
+/**
+ * Multi-direction gesture key with:
+ * - Instant tap -> base
+ * - Quick flick Up -> uppercase, Left/Right -> Polish diacritic (or !/? on '.'), Down -> primary symbol
+ * - 150ms Hold OR deep drag (>56dp) -> floating overlay strip where sliding left/right selects extra symbols
+ */
+@Composable
+internal fun GestureKeyCap(
+    spec: KeyGestureSpec,
+    modifier: Modifier = Modifier,
+    bgColor: Color = GlassColors.KeyBg,
+    onCommit: (String) -> Unit,
+    onOverlayChange: (KeyOverlayState?) -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    var pressed by remember { mutableStateOf(false) }
+
+    val quickThresholdPx = with(density) { 22.dp.toPx() }
+    val deepThresholdPx = with(density) { 56.dp.toPx() }
+    val optionStepPx = with(density) { 30.dp.toPx() }
+
+    Box(
+        modifier = modifier
+            .keyCap(pressed, bgColor)
+            .pointerInput(spec) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    pressed = true
+                    var totalDx = 0f
+                    var totalDy = 0f
+                    var overlayOptions: List<String>? = null
+                    var selectedIdx = 0
+                    var holdTriggered = false
+
+                    val holdJob = scope.launch {
+                        delay(150)
+                        if (pressed && overlayOptions == null && abs(totalDx) < quickThresholdPx && abs(totalDy) < quickThresholdPx) {
+                            val opts = spec.holdPopup.ifEmpty {
+                                listOfNotNull(spec.left, spec.right, spec.down, spec.up).distinct()
+                            }
+                            if (opts.isNotEmpty()) {
+                                holdTriggered = true
+                                overlayOptions = opts
+                                selectedIdx = 0
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onOverlayChange(KeyOverlayState(spec.base, opts, 0))
+                            }
+                        }
+                    }
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) break
+
+                        val delta = change.position - change.previousPosition
+                        totalDx += delta.x
+                        totalDy += delta.y
+
+                        // Deep drag down unlocks extendedDown symbol strip
+                        if (overlayOptions == null && totalDy >= deepThresholdPx && spec.extendedDown.isNotEmpty()) {
+                            holdJob.cancel()
+                            overlayOptions = spec.extendedDown
+                            selectedIdx = 0
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOverlayChange(KeyOverlayState("${spec.base} ↓", spec.extendedDown, 0))
+                        }
+
+                        val opts = overlayOptions
+                        if (opts != null && opts.isNotEmpty()) {
+                            val offsetSteps = (totalDx / optionStepPx).toInt()
+                            val newIdx = offsetSteps.coerceIn(0, opts.lastIndex)
+                            if (newIdx != selectedIdx) {
+                                selectedIdx = newIdx
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOverlayChange(
+                                    KeyOverlayState(
+                                        if (holdTriggered) spec.base else "${spec.base} ↓",
+                                        opts,
+                                        newIdx,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+
+                    holdJob.cancel()
+                    pressed = false
+                    onOverlayChange(null)
+
+                    val opts = overlayOptions
+                    val output = when {
+                        opts != null && opts.isNotEmpty() -> opts[selectedIdx.coerceIn(0, opts.lastIndex)]
+                        abs(totalDy) >= quickThresholdPx && abs(totalDy) >= abs(totalDx) -> {
+                            if (totalDy < 0) spec.up ?: spec.base else spec.down ?: spec.base
+                        }
+                        abs(totalDx) >= quickThresholdPx -> {
+                            if (totalDx < 0) spec.left ?: spec.base else spec.right ?: spec.base
+                        }
+                        else -> spec.base
+                    }
+                    onCommit(output)
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (spec.hint != null) {
+            Text(
+                text = spec.hint,
+                color = GlassColors.AccentSecondary.copy(alpha = 0.55f),
+                fontSize = 9.sp,
+                lineHeight = 10.sp,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = 4.dp, top = 2.dp),
+            )
+        }
+        KeyLabel(spec.base)
+    }
+}
+
+/**
+ * Backspace key:
+ * - Tap -> normal delete (1 char or active selection)
+ * - Drag left -> snapped word-by-word selection WITHOUT deleting on release
+ */
+@Composable
+internal fun BackspaceSelectKey(
+    modifier: Modifier = Modifier,
+    enableWordSelect: Boolean,
+    onTap: () -> Unit,
+    onBeginSelect: () -> Boolean,
+    onUpdateSelect: (Int) -> Unit,
+    onEndSelect: () -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    var pressed by remember { mutableStateOf(false) }
+
+    val dragThresholdPx = with(density) { 18.dp.toPx() }
+    val wordStepPx = with(density) { 28.dp.toPx() }
+
+    Box(
+        modifier = modifier
+            .keyCap(pressed, GlassColors.KeyActionBg)
+            .pointerInput(enableWordSelect) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    pressed = true
+                    var totalDx = 0f
+                    var selecting = false
+                    var lastWordSteps = 0
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) break
+                        totalDx += (change.position.x - change.previousPosition.x)
+
+                        if (enableWordSelect && !selecting && totalDx <= -dragThresholdPx) {
+                            selecting = onBeginSelect()
+                        }
+                        if (selecting) {
+                            val words = (totalDx / wordStepPx).toInt().coerceAtMost(0)
+                            if (words != lastWordSteps) {
+                                lastWordSteps = words
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onUpdateSelect(words)
+                            }
+                        }
+                    }
+
+                    pressed = false
+                    if (selecting) {
+                        onEndSelect()
+                    } else {
+                        onTap()
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        KeyIcon(PhosphorIcons.Regular.Backspace, "Backspace")
+    }
+}
+
+/**
+ * 2-mode Spacebar:
+ * - Tap -> inserts space
+ * - Immediate horizontal swipe -> moves cursor smoothly
+ * - Hold 250ms then swipe -> snapped word-by-word selection
+ */
+@Composable
+internal fun SpacebarGestureKey(
+    label: String,
+    enableCursorGestures: Boolean,
+    modifier: Modifier = Modifier,
+    onTap: () -> Unit,
+    onMoveCursorBy: (Int) -> Unit,
+    onBeginSelect: () -> Boolean,
+    onUpdateSelect: (Int) -> Unit,
+    onEndGesture: () -> Unit,
+    onCursorModeActive: (Boolean) -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    var pressed by remember { mutableStateOf(false) }
+
+    val dragThresholdPx = with(density) { 14.dp.toPx() }
+    val charStepPx = with(density) { 12.dp.toPx() }
+    val wordStepPx = with(density) { 28.dp.toPx() }
+
+    Box(
+        modifier = modifier
+            .keyCap(pressed, GlassColors.KeyBg)
+            .pointerInput(enableCursorGestures) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    pressed = true
+                    var totalDx = 0f
+                    var cursorMode = false
+                    var selectionMode = false
+                    var cursorAccum = 0f
+                    var lastWordSteps = 0
+
+                    val holdJob = scope.launch {
+                        delay(250)
+                        if (enableCursorGestures && pressed && !cursorMode && abs(totalDx) < dragThresholdPx) {
+                            if (onBeginSelect()) {
+                                selectionMode = true
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            }
+                        }
+                    }
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) break
+                        val dx = change.position.x - change.previousPosition.x
+                        totalDx += dx
+
+                        if (enableCursorGestures && !selectionMode && !cursorMode && abs(totalDx) >= dragThresholdPx) {
+                            holdJob.cancel()
+                            cursorMode = true
+                            onCursorModeActive(true)
+                        }
+
+                        if (cursorMode) {
+                            cursorAccum += dx
+                            val steps = (cursorAccum / charStepPx).toInt()
+                            if (steps != 0) {
+                                cursorAccum -= steps * charStepPx
+                                onMoveCursorBy(steps)
+                            }
+                        } else if (selectionMode) {
+                            val words = (totalDx / wordStepPx).toInt()
+                            if (words != lastWordSteps) {
+                                lastWordSteps = words
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onUpdateSelect(words)
+                            }
+                        }
+                    }
+
+                    holdJob.cancel()
+                    pressed = false
+                    when {
+                        selectionMode -> onEndGesture()
+                        cursorMode -> onCursorModeActive(false)
+                        else -> onTap()
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = GlassColors.TextSubtle,
+            fontSize = 11.sp,
+            letterSpacing = 1.2.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
+}

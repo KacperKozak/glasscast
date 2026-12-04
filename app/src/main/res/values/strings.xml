@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">GlassCast</string>
+    <string name="ime_name">GlassCast Keyboard</string>
+    <string name="ime_subtype_pl_en">Polish / English (QWERTY)</string>
+</resources>

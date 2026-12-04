@@ -1,0 +1,261 @@
+package dev.glasscast.app.ime
+
+import android.inputmethodservice.InputMethodService
+import android.text.InputType
+import android.view.KeyEvent
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.ExtractedTextRequest
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.lifecycle.setViewTreeViewModelStoreOwner
+import androidx.savedstate.SavedStateRegistry
+import androidx.savedstate.SavedStateRegistryController
+import androidx.savedstate.SavedStateRegistryOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import dev.glasscast.app.GlassCastApp
+import dev.glasscast.app.ui.theme.GlassCastTheme
+
+internal data class RewriteTarget(
+    val text: String,
+    val isSelection: Boolean,
+    val replace: (String) -> Boolean,
+)
+
+private data class SelectionSession(
+    val fullText: String,
+    val anchor: Int,
+)
+
+class GlassCastImeService :
+    InputMethodService(),
+    LifecycleOwner,
+    ViewModelStoreOwner,
+    SavedStateRegistryOwner {
+
+    private val lifecycleRegistry = LifecycleRegistry(this)
+    private val store = ViewModelStore()
+    private var editorRevision = 0
+    private var selStart = 0
+    private var selEnd = 0
+    private var selectionSession: SelectionSession? = null
+    private val savedStateRegistryController = SavedStateRegistryController.create(this)
+
+    override val lifecycle: Lifecycle get() = lifecycleRegistry
+    override val viewModelStore: ViewModelStore get() = store
+    override val savedStateRegistry: SavedStateRegistry
+        get() = savedStateRegistryController.savedStateRegistry
+
+    override fun onCreate() {
+        super.onCreate()
+        savedStateRegistryController.performRestore(null)
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+    }
+
+    override fun onEvaluateInputViewShown(): Boolean = true
+
+    override fun onEvaluateFullscreenMode(): Boolean = false
+
+    override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
+        super.onStartInput(attribute, restarting)
+        selStart = attribute?.initialSelStart?.coerceAtLeast(0) ?: 0
+        selEnd = attribute?.initialSelEnd?.coerceAtLeast(0) ?: 0
+        selectionSession = null
+        editorRevision++
+    }
+
+    override fun onUpdateSelection(
+        oldSelStart: Int,
+        oldSelEnd: Int,
+        newSelStart: Int,
+        newSelEnd: Int,
+        candidatesStart: Int,
+        candidatesEnd: Int,
+    ) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        selStart = newSelStart.coerceAtLeast(0)
+        selEnd = newSelEnd.coerceAtLeast(0)
+        if (oldSelStart != newSelStart || oldSelEnd != newSelEnd) editorRevision++
+    }
+
+    private fun readFullTextAndCursor(): Pair<String, Pair<Int, Int>>? {
+        val ic = currentInputConnection ?: return null
+        val extracted = runCatching {
+            ic.getExtractedText(ExtractedTextRequest(), 0)
+        }.getOrNull()
+        if (extracted != null && extracted.text != null) {
+            val text = extracted.text.toString()
+            val start = extracted.selectionStart.takeIf { it >= 0 } ?: selStart.coerceIn(0, text.length)
+            val end = extracted.selectionEnd.takeIf { it >= 0 } ?: selEnd.coerceIn(0, text.length)
+            return text to (start.coerceIn(0, text.length) to end.coerceIn(0, text.length))
+        }
+        val before = ic.getTextBeforeCursor(500, 0)?.toString().orEmpty()
+        val selected = ic.getSelectedText(0)?.toString().orEmpty()
+        val after = ic.getTextAfterCursor(500, 0)?.toString().orEmpty()
+        val full = before + selected + after
+        return full to (before.length to (before.length + selected.length))
+    }
+
+    private fun moveCursorBy(deltaChars: Int) {
+        if (deltaChars == 0) return
+        val ic = currentInputConnection ?: return
+        val snapshot = readFullTextAndCursor() ?: return
+        val (fullText, range) = snapshot
+        val current = range.second
+        val target = (current + deltaChars).coerceIn(0, fullText.length)
+        ic.setSelection(target, target)
+    }
+
+    private fun beginWordSelection(): Boolean {
+        val snapshot = readFullTextAndCursor() ?: return false
+        val (fullText, range) = snapshot
+        selectionSession = SelectionSession(fullText = fullText, anchor = range.second)
+        return true
+    }
+
+    private fun updateWordSelection(wordSteps: Int) {
+        val ic = currentInputConnection ?: return
+        val session = selectionSession ?: run {
+            if (!beginWordSelection()) return
+            selectionSession ?: return
+        }
+        val focus = WordBoundaryHelper.stepWords(session.fullText, session.anchor, wordSteps)
+        ic.setSelection(session.anchor, focus)
+    }
+
+    private fun endWordSelection() {
+        selectionSession = null
+    }
+
+    private fun readRewriteTarget(): RewriteTarget? {
+        val inputType = currentInputEditorInfo?.inputType ?: return null
+        val variation = inputType and (InputType.TYPE_MASK_CLASS or InputType.TYPE_MASK_VARIATION)
+        if (variation == (InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD) ||
+            variation == (InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD) ||
+            variation == (InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD) ||
+            variation == (InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD)
+        ) return null
+
+        val connection = currentInputConnection ?: return null
+        val selected = connection.getSelectedText(0)?.toString()
+        if (!selected.isNullOrBlank()) {
+            val revision = editorRevision
+            return RewriteTarget(text = selected, isSelection = true) { rewritten ->
+                if (editorRevision != revision || currentInputConnection !== connection ||
+                    connection.getSelectedText(0)?.toString() != selected
+                ) {
+                    false
+                } else {
+                    connection.beginBatchEdit()
+                    try {
+                        connection.commitText(rewritten, 1)
+                    } finally {
+                        connection.endBatchEdit()
+                    }
+                }
+            }
+        }
+
+        val old = connection.getTextBeforeCursor(500, 0)?.toString() ?: return null
+        if (old.isBlank()) return null
+        val revision = editorRevision
+        return RewriteTarget(text = old, isSelection = false) { rewritten ->
+            if (editorRevision != revision || currentInputConnection !== connection ||
+                !connection.getSelectedText(0).isNullOrEmpty() ||
+                connection.getTextBeforeCursor(500, 0)?.toString() != old
+            ) {
+                false
+            } else {
+                connection.beginBatchEdit()
+                try {
+                    connection.deleteSurroundingText(old.length, 0) && connection.commitText(rewritten, 1)
+                } finally {
+                    connection.endBatchEdit()
+                }
+            }
+        }
+    }
+
+    override fun onCreateInputView(): View {
+        val app = GlassCastApp.instance
+        window?.window?.decorView?.let { decor ->
+            decor.setViewTreeLifecycleOwner(this)
+            decor.setViewTreeViewModelStoreOwner(this)
+            decor.setViewTreeSavedStateRegistryOwner(this)
+        }
+
+        return ComposeView(this).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setViewTreeLifecycleOwner(this@GlassCastImeService)
+            setViewTreeViewModelStoreOwner(this@GlassCastImeService)
+            setViewTreeSavedStateRegistryOwner(this@GlassCastImeService)
+            setContent {
+                GlassCastTheme {
+                    KeyboardScreen(
+                        appRepository = app.appRepository,
+                        clipboardStore = app.clipboardStore,
+                        snippetStore = app.snippetStore,
+                        aiProvider = app.aiProvider,
+                        readRewriteTarget = ::readRewriteTarget,
+                        onCommitText = { text ->
+                            currentInputConnection?.commitText(text, 1)
+                        },
+                        onBackspace = {
+                            val ic = currentInputConnection ?: return@KeyboardScreen
+                            val selected = ic.getSelectedText(0)
+                            if (!selected.isNullOrEmpty()) {
+                                ic.commitText("", 1)
+                            } else {
+                                ic.deleteSurroundingText(1, 0)
+                            }
+                        },
+                        onMoveCursorBy = ::moveCursorBy,
+                        onBeginWordSelection = ::beginWordSelection,
+                        onUpdateWordSelection = ::updateWordSelection,
+                        onEndWordSelection = ::endWordSelection,
+                        onEnter = {
+                            val ic = currentInputConnection ?: return@KeyboardScreen
+                            val info = currentInputEditorInfo
+                            val action = info?.imeOptions?.and(EditorInfo.IME_MASK_ACTION)
+                                ?: EditorInfo.IME_ACTION_NONE
+                            val isMultiline = (info?.inputType?.and(InputType.TYPE_TEXT_FLAG_MULTI_LINE) ?: 0) != 0
+                            if (!isMultiline && action != EditorInfo.IME_ACTION_NONE && action != EditorInfo.IME_ACTION_UNSPECIFIED) {
+                                ic.performEditorAction(action)
+                            } else {
+                                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+                                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+                            }
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onStartInputView(editorInfo: EditorInfo?, restarting: Boolean) {
+        super.onStartInputView(editorInfo, restarting)
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        GlassCastApp.instance.clipboardStore.captureCurrent()
+    }
+
+    override fun onFinishInputView(finishingInput: Boolean) {
+        editorRevision++
+        selectionSession = null
+        super.onFinishInputView(finishingInput)
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+        store.clear()
+    }
+}
