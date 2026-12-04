@@ -229,7 +229,7 @@ fun LauncherScreen(
         Box(
             Modifier
                 .fillMaxSize()
-                .hazeSource(homeHaze)
+                .then(if (controller.searchVisible || controller.isSearchOpen) Modifier.hazeSource(homeHaze) else Modifier)
                 .background(HomeVignette)
                 .then(if (controller.isIdle) Modifier.openSettingsAction(controller::openSettings) else Modifier),
         ) {

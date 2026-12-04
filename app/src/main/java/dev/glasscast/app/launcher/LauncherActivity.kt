@@ -218,7 +218,14 @@ class LauncherActivity : ComponentActivity() {
     private fun updateWallpaperBlur(progress: Float) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
 
-        val radiusPx = (progress.coerceIn(0f, 1f) * 72f).toInt()
+        val clamped = progress.coerceIn(0f, 1f)
+        val rawPx = (clamped * 72f).toInt()
+        // Quantize intermediate blur steps to 3px to cut WindowManager IPC churn during 120Hz springs.
+        val radiusPx = when {
+            rawPx <= 0 -> 0
+            rawPx >= 72 -> 72
+            else -> ((rawPx + 1) / 3) * 3
+        }
         val params = window.attributes
         if (params.blurBehindRadius == radiusPx && (radiusPx > 0) == ((params.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND) != 0)) {
             return

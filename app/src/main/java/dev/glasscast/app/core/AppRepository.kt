@@ -29,6 +29,7 @@ data class LaunchableApp(
 class AppRepository(private val context: Context) {
     private val _apps = MutableStateFlow<List<LaunchableApp>>(emptyList())
     val apps: StateFlow<List<LaunchableApp>> = _apps.asStateFlow()
+    private val cachedApps = mutableMapOf<String, LaunchableApp>()
 
     suspend fun refresh() = withContext(Dispatchers.IO) {
         val pm = context.packageManager
@@ -40,22 +41,29 @@ class AppRepository(private val context: Context) {
             pm.queryIntentActivities(intent, 0)
         }
         val ownPkg = context.packageName
+        val currentKeys = LinkedHashSet<String>(resolved.size)
         val loaded = resolved
+            .asSequence()
             .filter { it.activityInfo.packageName != ownPkg }
-            .map { info ->
-                val label = info.loadLabel(pm)?.toString() ?: info.activityInfo.packageName
-                val icon = runCatching { drawableToImageBitmap(info.loadIcon(pm)) }.getOrNull()
-                LaunchableApp(
-                    label = label,
-                    packageName = info.activityInfo.packageName,
-                    activityName = info.activityInfo.name,
-                    icon = icon,
-                )
+            .mapNotNull { info ->
+                val key = "${info.activityInfo.packageName}/${info.activityInfo.name}"
+                if (!currentKeys.add(key)) return@mapNotNull null
+                cachedApps[key] ?: run {
+                    val label = info.loadLabel(pm)?.toString() ?: info.activityInfo.packageName
+                    val icon = runCatching { drawableToImageBitmap(info.loadIcon(pm)) }.getOrNull()
+                    LaunchableApp(
+                        label = label,
+                        packageName = info.activityInfo.packageName,
+                        activityName = info.activityInfo.name,
+                        icon = icon,
+                    ).also { cachedApps[key] = it }
+                }
             }
-            .distinctBy { "${it.packageName}/${it.activityName}" }
             .sortedBy { it.label.lowercase() }
+            .toList()
 
-        _apps.value = loaded
+        cachedApps.keys.retainAll(currentKeys)
+        if (_apps.value != loaded) _apps.value = loaded
     }
 
     fun launch(app: LaunchableApp, anchorView: View? = null, sourceBounds: Rect? = null): Boolean {

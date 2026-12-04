@@ -161,7 +161,7 @@ internal fun LauncherHome(
                 // While Folder Edit is shown the editor takes all the room above the grid as its stage.
                 .then(if (editVisible) Modifier.fillMaxHeight() else Modifier)
                 .then(if (isEditing) Modifier.imePadding() else Modifier)
-                .padding(bottom = columnBottomPadding),
+                .padding(bottom = columnBottomPadding.coerceAtLeast(0.dp)),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             // Stays composed through its exit so it can settle down and out with editProgress.
@@ -172,7 +172,7 @@ internal fun LauncherHome(
                         .weight(1f)
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp)
-                        .padding(bottom = editorBottomPad)
+                        .padding(bottom = editorBottomPad.coerceAtLeast(0.dp))
                         .graphicsLayer {
                             val p = editProgress().coerceIn(0f, 1f)
                             alpha = p
@@ -220,7 +220,7 @@ internal fun LauncherHome(
                         },
                     )
                     val bottomGap by animateDpAsState(if (isEditing) 18.dp else 42.dp, Motion.SettleDp, label = "gridGap")
-                    Spacer(Modifier.height(bottomGap))
+                    Spacer(Modifier.height(bottomGap.coerceAtLeast(0.dp)))
                     AnimatedContent(
                         targetState = isEditing,
                         contentAlignment = Alignment.Center,
