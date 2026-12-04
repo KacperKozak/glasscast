@@ -1,6 +1,9 @@
 package dev.glasscast.app.launcher.settings
 
 import dev.glasscast.app.core.ai.AiConfig
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -40,5 +43,30 @@ class SettingsStateTest {
     fun localHttpEndpointIsValid() {
         val draft = AiConfig("http://localhost:11434/v1", "gemma3", "")
         assertEquals(draft, resolveAiConfigToSave(original, draft, keyEdited = false))
+    }
+
+    @Test
+    fun switchingProviderTabsPreservesApiKeyAndModelPerProvider() {
+        val savedConfigs = mutableListOf<AiConfig>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val state = SettingsState(
+            initial = AiConfig("https://openrouter.ai/api/v1", "custom/model", "or-secret"),
+            persist = { savedConfigs += it },
+            scope = scope,
+            apiKeyForBaseUrl = { url -> if (url.contains("api.openai.com")) "openai-saved" else "" },
+        )
+
+        // Switch from OpenRouter (0) to Gemini (1) -> Gemini starts empty, does not leak OpenRouter key
+        state.selectPreset(1)
+        assertEquals("", state.draft.apiKey)
+
+        // Switch to OpenAI (2) -> restores previously stored OpenAI key
+        state.selectPreset(2)
+        assertEquals("openai-saved", state.draft.apiKey)
+
+        // Switch back to OpenRouter (0) -> restores OpenRouter key and custom model
+        state.selectPreset(0)
+        assertEquals("or-secret", state.draft.apiKey)
+        assertEquals("custom/model", state.draft.model)
     }
 }

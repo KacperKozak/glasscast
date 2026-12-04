@@ -2,6 +2,10 @@ package dev.glasscast.app.launcher.folderedit
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
@@ -71,15 +75,16 @@ import dev.glasscast.app.ui.theme.GlassShapes
 import dev.glasscast.app.ui.theme.LocalGlassTint
 import dev.glasscast.app.ui.theme.Motion
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 import kotlin.math.sign
 
 private const val ClearConfirmMillis = 3_000L
 private const val UndoMillis = 4_000L
 
 /**
- * Cardless inline folder editor shown above the live folder grid: direction compass, the selected
- * direction's chain strip, and an app / module tray. Tapping the folder icon swaps the body for
- * the Phosphor icon picker.
+ * Cardless inline folder editor filling the space above the live folder grid: a header, the spatial
+ * direction compass as the stage, and an app / module tray. Tapping the folder icon swaps the body
+ * for the Phosphor icon picker.
  */
 @Composable
 internal fun FolderEditor(
@@ -180,12 +185,13 @@ internal fun FolderEditor(
         pendingApp?.let { place(direction, it.packageName, null) }
     }
 
-    fun stripCount(): Int = if (slot.specialFor(selected) != null) 0 else chain(selected).size
-
     fun dragMove(position: Offset) {
         val payload = drag.payload ?: return
-        val canInsert = payload is FolderDragPayload.TrayApp && canPlace(selected, payload.packageName)
-        val changed = drag.move(position, stripCount(), bandPx, canInsert) { canPlace(it, payload.packageName) }
+        val canInsert = payload is FolderDragPayload.TrayApp &&
+            selected != SlotDirection.CENTER &&
+            slot.specialFor(selected) == null &&
+            canPlace(selected, payload.packageName)
+        val changed = drag.move(position, bandPx, canInsert) { canPlace(it, payload.packageName) }
         if (changed && (drag.hoveredDirection != null || drag.hoveredInsertIndex != null || drag.overTrash)) {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         }
@@ -196,15 +202,20 @@ internal fun FolderEditor(
         val direction = drag.hoveredDirection
         val insertAt = drag.hoveredInsertIndex
         val overTrash = drag.overTrash
-        val leftStrip = drag.leftStrip
+        val leftArm = drag.leftArm
         when (payload) {
-            is FolderDragPayload.StripApp -> {
-                val flicked = velocity.y > flickVelocityPx && travel.y > flickTravelPx
+            is FolderDragPayload.ArmApp -> {
+                // Flick across the chain to remove: down for the centre and horizontal arms, sideways for vertical ones.
+                val flicked = if (payload.direction.isHorizontal || payload.direction == SlotDirection.CENTER) {
+                    velocity.y > flickVelocityPx && travel.y > flickTravelPx && travel.y > abs(travel.x)
+                } else {
+                    abs(velocity.x) > flickVelocityPx && abs(travel.x) > flickTravelPx && abs(travel.x) > abs(travel.y)
+                }
                 when {
                     overTrash || (flicked && direction == null) ->
                         remove(payload.direction, payload.packageName, payload.index)
                     direction != null -> move(payload.direction, payload.packageName, direction)
-                    !leftStrip && insertAt != null -> reorder(payload.direction, payload.index, insertAt)
+                    !leftArm && insertAt != null -> reorder(payload.direction, payload.index, insertAt)
                 }
             }
             is FolderDragPayload.TrayApp -> when {
@@ -225,18 +236,21 @@ internal fun FolderEditor(
         onEnd = ::dragEnd,
         onCancel = drag::clear,
     )
-    val stripActions = ChainStripActions(
+    fun undo(entry: UndoEntry) {
+        if (entry.slotIndex == slot.index) {
+            val current = chain(entry.direction)
+            store.insertApp(slot.index, entry.direction, entry.packageName, entry.index)
+            drag.optimistic = drag.optimistic +
+                (entry.direction to GestureSlotsStore.inserted(current, entry.direction, entry.packageName, entry.index))
+            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+        }
+        state.undoEntry = null
+    }
+
+    val compassActions = CompassActions(
+        onSelect = ::selectDirection,
         onReorder = ::reorder,
         onRemove = ::remove,
-        onUndo = { entry ->
-            if (entry.slotIndex == slot.index) {
-                val current = chain(entry.direction)
-                store.insertApp(slot.index, entry.direction, entry.packageName, entry.index)
-                drag.optimistic = drag.optimistic +
-                    (entry.direction to GestureSlotsStore.inserted(current, entry.direction, entry.packageName, entry.index))
-            }
-            state.undoEntry = null
-        },
         onClearDirection = { store.clearDirection(slot.index, it) },
         onRequestPermission = onRequestSpecialPermission,
         onAddApp = {
@@ -247,20 +261,22 @@ internal fun FolderEditor(
 
     Box(
         modifier
-            .fillMaxWidth()
+            .fillMaxSize()
             .onGloballyPositioned { origin = it.positionInRoot() }
             // Swallow taps on the editor's empty space so they don't dismiss it.
             .pointerInput(Unit) { detectTapGestures(onTap = {}) }
             .semantics { paneTitle = "Folder ${slot.index + 1} editor" },
     ) {
         Column(
-            Modifier.fillMaxWidth().animateContentSize(Motion.SettleSize),
+            Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             FolderHeader(
                 slot = slot,
                 slotIcon = slotIcon,
                 state = state,
+                undo = state.undoEntry?.takeIf { it.slotIndex == slot.index },
+                onUndo = ::undo,
                 onAuto = {
                     store.setSlotIcon(slot.index, null)
                     state.iconPickerOpen = false
@@ -283,6 +299,8 @@ internal fun FolderEditor(
                             (fadeOut(Motion.FadeOut) + scaleOut(Motion.FadeOut, 0.96f, TransformOrigin(0f, 0f)))
                     } using null
                 },
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentAlignment = Alignment.TopCenter,
                 label = "folderEditorBody",
             ) { picker ->
                 if (picker) {
@@ -295,17 +313,22 @@ internal fun FolderEditor(
                         },
                     )
                 } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SlotBody(
+                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SlotStage(
                             slot = slot,
-                            state = state,
-                            drag = drag,
-                            appsByPackage = appsByPackage,
-                            iconFor = iconFor,
-                            hasSpecialPermission = hasSpecialPermission,
-                            handlers = handlers,
-                            stripActions = stripActions,
-                            onSelectDirection = ::selectDirection,
+                            model = { shown ->
+                                CompassModel(
+                                    slot = shown,
+                                    state = state,
+                                    drag = drag,
+                                    appsByPackage = appsByPackage,
+                                    iconFor = iconFor,
+                                    hasSpecialPermission = hasSpecialPermission,
+                                    handlers = handlers,
+                                    actions = compassActions,
+                                )
+                            },
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
                         )
                         TraySection(
                             slot = slot,
@@ -330,22 +353,17 @@ internal fun FolderEditor(
     }
 }
 
-/** Compass + strip for the shown folder; slides sideways when another folder is picked in the grid. */
+/** The compass stage for the shown folder; slides sideways when another folder is picked in the grid. */
 @Composable
-private fun SlotBody(
+private fun SlotStage(
     slot: GestureSlot,
-    state: FolderEditState,
-    drag: FolderDragState,
-    appsByPackage: Map<String, LaunchableApp>,
-    iconFor: (LaunchableApp) -> ImageVector,
-    hasSpecialPermission: (SpecialDirectionType) -> Boolean,
-    handlers: FolderDragHandlers,
-    stripActions: ChainStripActions,
-    onSelectDirection: (SlotDirection) -> Unit,
+    model: (GestureSlot) -> CompassModel,
+    modifier: Modifier = Modifier,
 ) {
     val slidePx = with(LocalDensity.current) { 24.dp.roundToPx() }
     AnimatedContent(
         targetState = slot,
+        modifier = modifier,
         contentKey = { it.index },
         transitionSpec = {
             val step = (targetState.index - initialState.index).sign
@@ -355,31 +373,15 @@ private fun SlotBody(
         },
         label = "folderSlide",
     ) { shown ->
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            DirectionCompass(
-                slot = shown,
-                selected = state.selectedDirection,
-                drag = drag,
-                appsByPackage = appsByPackage,
-                iconFor = iconFor,
-                onSelect = onSelectDirection,
-            )
-            ChainStrip(
-                slot = shown,
-                direction = state.selectedDirection,
-                state = state,
-                drag = drag,
-                appsByPackage = appsByPackage,
-                iconFor = iconFor,
-                hasSpecialPermission = hasSpecialPermission,
-                handlers = handlers,
-                actions = stripActions,
-            )
-        }
+        DirectionCompass(
+            model = model(shown),
+            active = transition.targetState == EnterExitState.Visible,
+            modifier = Modifier.fillMaxSize(),
+        )
     }
 }
 
-/** Search + app/module tray; doubles as the trash zone while a strip app is dragged over it. */
+/** Search + app/module tray; doubles as the trash zone while an arm app is dragged over it. */
 @Composable
 private fun TraySection(
     slot: GestureSlot,
@@ -439,6 +441,8 @@ private fun FolderHeader(
     slot: GestureSlot,
     slotIcon: ImageVector?,
     state: FolderEditState,
+    undo: UndoEntry?,
+    onUndo: (UndoEntry) -> Unit,
     onAuto: () -> Unit,
     onClear: () -> Unit,
     onDismiss: () -> Unit,
@@ -496,6 +500,15 @@ private fun FolderHeader(
             maxLines = 1,
             modifier = Modifier.weight(1f),
         )
+        AnimatedVisibility(
+            visible = undo != null && !picking,
+            enter = fadeIn(Motion.FadeIn) + scaleIn(Motion.Lift, 0.9f),
+            exit = fadeOut(Motion.FadeOut),
+        ) {
+            val shown = remember { arrayOf<UndoEntry?>(null) }
+            if (undo != null) shown[0] = undo
+            GhostTextAction(text = "Undo", color = tint, onClick = { shown[0]?.let(onUndo) })
+        }
         when {
             picking -> if (slot.iconId != null) {
                 GhostTextAction(text = "Auto", color = GlassColors.TextMuted, onClick = onAuto)
@@ -522,4 +535,25 @@ private fun FolderHeader(
             iconSize = 16.dp,
         )
     }
+}
+
+/** Plain text action with no chrome: used for Undo, Allow, Clear and Auto. */
+@Composable
+internal fun GhostTextAction(
+    text: String,
+    color: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text,
+        color = color,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Medium,
+        maxLines = 1,
+        modifier = modifier
+            .clip(GlassShapes.Pill)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+    )
 }

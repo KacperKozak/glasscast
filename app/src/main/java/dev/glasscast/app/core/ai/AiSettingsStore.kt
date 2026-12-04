@@ -24,19 +24,46 @@ class AiSettingsStore(context: Context) {
             model = defaults.model
             preferences.edit().putString("model", model).apply()
         }
+        val legacyKey = preferences.getString("apiKey", defaults.apiKey) ?: defaults.apiKey
+        val origin = aiOriginKey(baseUrl)
+        val perOriginKey = origin?.let { preferences.getString("apiKey_$it", null) }
+        val apiKey = perOriginKey ?: legacyKey
+        if (origin != null && perOriginKey == null && legacyKey.isNotBlank()) {
+            preferences.edit().putString("apiKey_$origin", legacyKey).apply()
+        }
         return AiConfig(
             baseUrl = baseUrl,
             model = model,
-            apiKey = preferences.getString("apiKey", defaults.apiKey) ?: defaults.apiKey,
+            apiKey = apiKey,
         )
     }
 
+    fun apiKeyForBaseUrl(baseUrl: String): String {
+        val origin = aiOriginKey(baseUrl) ?: return ""
+        return preferences.getString("apiKey_$origin", "") ?: ""
+    }
+
+    fun modelForBaseUrl(baseUrl: String): String? {
+        val origin = aiOriginKey(baseUrl) ?: return null
+        return preferences.getString("model_$origin", null)?.takeIf { it.isNotBlank() }
+    }
+
     fun save(config: AiConfig) {
-        preferences.edit()
-            .putString("baseUrl", config.baseUrl)
-            .putString("model", config.model)
-            .putString("apiKey", config.apiKey)
-            .apply()
+        val origin = aiOriginKey(config.baseUrl)
+        preferences.edit().apply {
+            putString("baseUrl", config.baseUrl)
+            putString("model", config.model)
+            putString("apiKey", config.apiKey)
+            if (origin != null) {
+                putString("apiKey_$origin", config.apiKey)
+                putString("model_$origin", config.model)
+            }
+        }.apply()
         currentConfig.value = config
     }
+}
+
+internal fun aiOriginKey(baseUrl: String): String? {
+    val uri = parseAiBaseUrl(baseUrl) ?: return null
+    return "${uri.scheme.lowercase()}://${uri.host.lowercase()}:${uri.port}"
 }

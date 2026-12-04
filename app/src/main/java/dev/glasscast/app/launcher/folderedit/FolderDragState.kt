@@ -14,16 +14,42 @@ import dev.glasscast.app.core.icons.SlotDirection
 internal sealed interface FolderDragPayload {
     val packageName: String
 
-    /** An app lifted out of the chain strip at [index] of [direction]. */
-    data class StripApp(val direction: SlotDirection, val index: Int, override val packageName: String) : FolderDragPayload
+    /** An app lifted off the focused compass arm at [index] of [direction]. */
+    data class ArmApp(val direction: SlotDirection, val index: Int, override val packageName: String) : FolderDragPayload
 
     /** An app pulled out of the app tray (or the pending app dropped in from Search). */
     data class TrayApp(override val packageName: String) : FolderDragPayload
 }
 
 /**
+ * The focused arm as a drop target, in root coordinates: its app centres (step 1 first), the
+ * outward unit [axis] from the compass [origin], and the tinted [rect] around it.
+ */
+internal data class ArmTarget(
+    val direction: SlotDirection,
+    val origin: Offset,
+    val axis: Offset,
+    val slots: List<Offset>,
+    val rect: Rect,
+) {
+    private fun along(point: Offset): Float = (point - origin).let { it.x * axis.x + it.y * axis.y }
+
+    /** Where a lifted arm app lands: how many of its siblings sit nearer the centre than the pointer. */
+    fun reorderIndex(from: Int, pointer: Offset): Int {
+        val at = along(pointer)
+        return slots.indices.count { it != from && along(slots[it]) < at }
+    }
+
+    /** Which gap (0..slots.size) a tray app would be inserted at. */
+    fun gapIndex(pointer: Offset): Int {
+        val at = along(pointer)
+        return slots.count { along(it) < at }
+    }
+}
+
+/**
  * Active drag in the folder editor: payload, pointer (root coordinates), the drop-target registry
- * and what the pointer currently hovers. Rect registries are plain maps: they only feed hit tests.
+ * and what the pointer currently hovers. Target registries are plain fields: they only feed hit tests.
  */
 @Stable
 internal class FolderDragState {
@@ -37,22 +63,21 @@ internal class FolderDragState {
     var hoveredDirection by mutableStateOf<SlotDirection?>(null)
         private set
 
-    /** Strip drags: the index the app would land on. Tray drags: the strip gap it would insert at. */
+    /** Arm drags: the index the app would land on. Tray drags: the arm gap it would insert at. */
     var hoveredInsertIndex by mutableStateOf<Int?>(null)
         private set
     var overTrash by mutableStateOf(false)
         private set
 
-    /** A strip drag pulled more than the band height away from the strip. */
-    var leftStrip by mutableStateOf(false)
+    /** An arm drag pulled more than the band away from its arm. */
+    var leftArm by mutableStateOf(false)
         private set
 
     /** Chains already committed to the store but not yet echoed back, so drops never flicker. */
     var optimistic by mutableStateOf<Map<SlotDirection, List<String>>>(emptyMap())
 
-    val compassRects = HashMap<SlotDirection, Rect>()
-    val stripSlotRects = HashMap<Int, Rect>()
-    var stripRect = Rect.Zero
+    val sideRects = HashMap<SlotDirection, Rect>()
+    var arm: ArmTarget? = null
     var trayRect = Rect.Zero
 
     /** Package of the latest drag; kept after drop so the ghost can fade out. */
@@ -70,20 +95,18 @@ internal class FolderDragState {
         this.lifted = lifted
         this.pointer = pointer
         hoveredDirection = null
-        hoveredInsertIndex = (payload as? FolderDragPayload.StripApp)?.index
+        hoveredInsertIndex = (payload as? FolderDragPayload.ArmApp)?.index
         overTrash = false
-        leftStrip = false
+        leftArm = false
     }
 
     /**
-     * Moves the pointer and re-hit-tests every target. [stripCount] is how many apps the strip shows;
-     * [bandPx] is how far a strip drag may wander vertically before it leaves the strip;
-     * [canInsert] says whether a tray app may land in the strip at all.
+     * Moves the pointer and re-hit-tests every target. [bandPx] is how far an arm drag may wander off
+     * its arm before it leaves it; [canInsert] says whether a tray app may land in the focused arm.
      * Returns true when the hovered target changed (for a haptic tick).
      */
     fun move(
         pointer: Offset,
-        stripCount: Int,
         bandPx: Float,
         canInsert: Boolean,
         canDrop: (SlotDirection) -> Boolean,
@@ -91,27 +114,33 @@ internal class FolderDragState {
         val active = payload ?: return false
         this.pointer = pointer
         val before = Triple(hoveredDirection, hoveredInsertIndex, overTrash)
+        val arm = arm
         when (active) {
-            is FolderDragPayload.StripApp -> {
-                val band = Rect(stripRect.left - bandPx, stripRect.top - bandPx, stripRect.right + bandPx, stripRect.bottom + bandPx)
-                leftStrip = stripRect == Rect.Zero || !band.contains(pointer)
-                if (!leftStrip) {
+            is FolderDragPayload.ArmApp -> {
+                val ownArm = arm?.takeIf { it.direction == active.direction }
+                leftArm = ownArm == null || !ownArm.rect.inflate(bandPx).contains(pointer)
+                if (!leftArm && ownArm != null) {
                     hoveredDirection = null
                     overTrash = false
-                    hoveredInsertIndex = reorderIndex(active.index, stripCount, pointer.x)
+                    hoveredInsertIndex = if (active.direction == SlotDirection.CENTER) {
+                        active.index
+                    } else {
+                        ownArm.reorderIndex(active.index, pointer)
+                    }
                 } else {
                     hoveredInsertIndex = null
-                    hoveredDirection = compassHit(pointer)?.takeIf { it != active.direction && canDrop(it) }
+                    hoveredDirection = sideHit(pointer)?.takeIf { it != active.direction && canDrop(it) }
                     overTrash = hoveredDirection == null && trayRect.contains(pointer)
                 }
             }
             is FolderDragPayload.TrayApp -> {
                 overTrash = false
-                hoveredDirection = compassHit(pointer)?.takeIf(canDrop)
-                hoveredInsertIndex = if (canInsert && hoveredDirection == null && stripRect.contains(pointer)) {
-                    gapIndex(stripCount, pointer.x)
+                if (canInsert && arm != null && arm.direction != SlotDirection.CENTER && arm.rect.contains(pointer)) {
+                    hoveredDirection = null
+                    hoveredInsertIndex = arm.gapIndex(pointer)
                 } else {
-                    null
+                    hoveredInsertIndex = null
+                    hoveredDirection = sideHit(pointer)?.takeIf(canDrop)
                 }
             }
         }
@@ -124,21 +153,11 @@ internal class FolderDragState {
         hoveredDirection = null
         hoveredInsertIndex = null
         overTrash = false
-        leftStrip = false
+        leftArm = false
     }
 
-    private fun compassHit(pointer: Offset): SlotDirection? =
-        compassRects.entries.firstOrNull { it.value.contains(pointer) }?.key
-
-    private fun centerX(index: Int): Float? = stripSlotRects[index]?.center?.x
-
-    /** Where a lifted strip app lands: how many of its siblings sit left of the pointer. */
-    private fun reorderIndex(from: Int, count: Int, x: Float): Int =
-        (0 until count).count { it != from && (centerX(it) ?: Float.MAX_VALUE) < x }
-
-    /** Which strip gap (0..count) a tray app would be inserted at. */
-    private fun gapIndex(count: Int, x: Float): Int =
-        (0 until count).count { (centerX(it) ?: Float.MAX_VALUE) < x }
+    private fun sideHit(pointer: Offset): SlotDirection? =
+        sideRects.entries.firstOrNull { it.value.contains(pointer) }?.key
 }
 
 /** Drag callbacks every draggable in the editor shares; positions are in root coordinates. */

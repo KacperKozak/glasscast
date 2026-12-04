@@ -11,6 +11,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import dev.glasscast.app.core.ai.AiConfig
 import dev.glasscast.app.core.ai.AiSettingsStore
+import dev.glasscast.app.core.ai.aiOriginKey
 import dev.glasscast.app.core.ai.parseAiBaseUrl
 import java.net.URI
 import kotlinx.coroutines.CoroutineScope
@@ -25,7 +26,7 @@ internal data class AiPreset(val name: String, val config: AiConfig)
 
 // Lazy so JVM unit tests touching this file never read the stubbed android.os.Build.
 internal val AiPresets: List<AiPreset> by lazy {
-    val ollamaHost = if (Build.PRODUCT.startsWith("sdk")) "10.0.2.2" else "localhost"
+    val ollamaHost = if (Build.PRODUCT?.startsWith("sdk") == true) "10.0.2.2" else "localhost"
     listOf(
         AiPreset("OpenRouter", AiConfig()),
         AiPreset("Gemini", AiConfig("https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash")),
@@ -60,11 +61,19 @@ internal class SettingsState(
     initial: AiConfig,
     private val persist: (AiConfig) -> Unit,
     private val scope: CoroutineScope,
+    private val apiKeyForBaseUrl: (String) -> String = { "" },
+    private val modelForBaseUrl: (String) -> String? = { null },
 ) {
     private val original = initial
     private var saved = initial
     private var keyEdited = false
     private var pendingSave: Job? = null
+    private val sessionKeys = mutableMapOf<String, String>().apply {
+        aiOriginKey(initial.baseUrl)?.let { put(it, initial.apiKey) }
+    }
+    private val sessionModels = mutableMapOf<String, String>().apply {
+        aiOriginKey(initial.baseUrl)?.let { if (initial.model.isNotBlank()) put(it, initial.model) }
+    }
 
     var draft by mutableStateOf(initial)
         private set
@@ -76,15 +85,30 @@ internal class SettingsState(
 
     fun selectPreset(index: Int) {
         val preset = AiPresets.getOrNull(index) ?: return
-        val keep = index == selectedPresetIndex
-        edit(preset.config.copy(apiKey = if (keep) draft.apiKey else ""), keyTouched = !keep)
+        if (index == selectedPresetIndex) return
+        aiOriginKey(draft.baseUrl)?.let { origin ->
+            sessionKeys[origin] = draft.apiKey
+            if (draft.model.isNotBlank()) sessionModels[origin] = draft.model
+        }
+        val targetOrigin = aiOriginKey(preset.config.baseUrl)
+        val restoredKey = targetOrigin?.let { sessionKeys[it] } ?: apiKeyForBaseUrl(preset.config.baseUrl)
+        val restoredModel = targetOrigin?.let { sessionModels[it] }
+            ?: modelForBaseUrl(preset.config.baseUrl)
+            ?: preset.config.model
+        edit(preset.config.copy(model = restoredModel, apiKey = restoredKey), keyTouched = true)
     }
 
     fun setBaseUrl(value: String) = edit(draft.copy(baseUrl = value))
 
-    fun setModel(value: String) = edit(draft.copy(model = value))
+    fun setModel(value: String) {
+        aiOriginKey(draft.baseUrl)?.let { if (value.isNotBlank()) sessionModels[it] = value }
+        edit(draft.copy(model = value))
+    }
 
-    fun setApiKey(value: String) = edit(draft.copy(apiKey = value), keyTouched = true)
+    fun setApiKey(value: String) {
+        aiOriginKey(draft.baseUrl)?.let { sessionKeys[it] = value }
+        edit(draft.copy(apiKey = value), keyTouched = true)
+    }
 
     private fun edit(next: AiConfig, keyTouched: Boolean = false) {
         draft = next
@@ -112,7 +136,15 @@ internal class SettingsState(
 @Composable
 internal fun rememberSettingsState(store: AiSettingsStore): SettingsState {
     val scope = rememberCoroutineScope()
-    val state = remember(store, scope) { SettingsState(store.config.value, store::save, scope) }
+    val state = remember(store, scope) {
+        SettingsState(
+            initial = store.config.value,
+            persist = store::save,
+            scope = scope,
+            apiKeyForBaseUrl = store::apiKeyForBaseUrl,
+            modelForBaseUrl = store::modelForBaseUrl,
+        )
+    }
     DisposableEffect(state) { onDispose { state.flush() } }
     return state
 }

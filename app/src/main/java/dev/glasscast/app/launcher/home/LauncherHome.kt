@@ -13,6 +13,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -153,6 +154,8 @@ internal fun LauncherHome(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
+                // While Folder Edit is shown the editor takes all the room above the grid as its stage.
+                .then(if (editVisible) Modifier.fillMaxHeight() else Modifier)
                 .then(if (isEditing) Modifier.imePadding() else Modifier)
                 .padding(bottom = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -161,6 +164,7 @@ internal fun LauncherHome(
             if (editVisible) {
                 Box(
                     modifier = Modifier
+                        .weight(1f)
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp)
                         .padding(bottom = 14.dp)
