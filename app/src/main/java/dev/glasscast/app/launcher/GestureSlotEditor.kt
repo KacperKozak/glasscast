@@ -47,6 +47,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -88,6 +89,7 @@ private data class DragPayload(
     val packageName: String,
     val label: String,
     val icon: ImageVector,
+    val bitmap: ImageBitmap? = null,
     val fromDirection: SlotDirection? = null,
     val pointerRoot: Offset = Offset.Zero,
 )
@@ -199,6 +201,7 @@ internal fun GestureSlotEditor(
                 packageName = pkg,
                 label = app?.label ?: pkg,
                 icon = app?.let(iconFor) ?: PhosphorIcons.Regular.Folder,
+                bitmap = app?.icon,
                 fromDirection = direction,
             )
         }
@@ -379,7 +382,7 @@ internal fun GestureSlotEditor(
                                     assign(selectedDir, app.packageName)
                                 },
                                 onDragStart = { root ->
-                                    dragging = DragPayload(app.packageName, app.label, iconFor(app))
+                                    dragging = DragPayload(app.packageName, app.label, iconFor(app), app.icon)
                                     moveDrag(root)
                                 },
                                 onDragMove = ::moveDrag,
@@ -442,11 +445,11 @@ internal fun GestureSlotEditor(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Icon(
-                        imageVector = active.icon,
-                        contentDescription = null,
+                    LauncherAppIcon(
+                        bitmap = active.bitmap,
+                        fallback = active.icon,
                         tint = GlassColors.Accent,
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(18.dp),
                     )
                     Text(
                         text = active.label,
@@ -518,11 +521,12 @@ private fun WireframeDropCell(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    Icon(
-                        imageVector = overrideIcon ?: centerApp.icon,
-                        contentDescription = centerApp.label,
+                    LauncherAppIcon(
+                        bitmap = if (overrideIcon != null) null else centerApp.bitmap,
+                        fallback = overrideIcon ?: centerApp.icon,
+                        label = centerApp.label,
                         tint = tint,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(22.dp),
                     )
                     Text(
                         text = centerApp.label,
@@ -560,7 +564,13 @@ private fun WireframeDropCell(
                                     .padding(top = 5.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                Icon(app.icon, app.label, tint = tint, modifier = Modifier.size(14.dp))
+                                LauncherAppIcon(
+                                    bitmap = app.bitmap,
+                                    fallback = app.icon,
+                                    label = app.label,
+                                    tint = tint,
+                                    modifier = Modifier.size(16.dp),
+                                )
                                 RemoveAppButton(
                                     label = app.label,
                                     onRemove = { onRemove(app.packageName) },
