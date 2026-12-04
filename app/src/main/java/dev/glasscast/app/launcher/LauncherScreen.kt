@@ -51,6 +51,9 @@ import dev.glasscast.app.core.icons.SpecialDirectionType
 import dev.glasscast.app.core.settings.AppearanceStore
 import dev.glasscast.app.launcher.gestures.homeGestures
 import dev.glasscast.app.launcher.home.LauncherHome
+import dev.glasscast.app.launcher.home.LauncherWallpaperLayer
+import dev.glasscast.app.launcher.home.WallpaperTouchState
+import dev.glasscast.app.launcher.home.observeWallpaperTouch
 import dev.glasscast.app.launcher.settings.SettingsCanvas
 import dev.glasscast.app.launcher.special.rememberSpecialItemsSource
 import dev.glasscast.app.launcher.special.specialItemsFor
@@ -104,6 +107,8 @@ fun LauncherScreen(
     val gridPreset by gestureSlotsStore.gridPreset.collectAsState()
     val slots by gestureSlotsStore.slots.collectAsState()
     val eventDots by specialDataRepository.eventDots.collectAsState()
+    val customWallpaperEnabled by appearanceStore.wallpaperEnabled.collectAsState()
+    val wallpaperTouch = remember { WallpaperTouchState() }
     val appsByPackage = remember(apps) { apps.distinctBy { it.packageName }.associateBy { it.packageName } }
     val specialSource = rememberSpecialItemsSource(
         specialDataRepository, clipboardStore, onRequestSpecialPermission, onOpenContact, onOpenEvent, onToast,
@@ -224,15 +229,24 @@ fun LauncherScreen(
                     controller.openSettings(awaitFingerLift = true)
                 },
                 onLongPressFingerLifted = controller::onLongPressFingerLifted,
-            ),
+            )
+            .observeWallpaperTouch(enabled = customWallpaperEnabled, state = wallpaperTouch),
     ) {
         Box(
             Modifier
                 .fillMaxSize()
                 .then(if (controller.searchVisible || controller.isSearchOpen) Modifier.hazeSource(homeHaze) else Modifier)
-                .background(HomeVignette)
                 .then(if (controller.isIdle) Modifier.openSettingsAction(controller::openSettings) else Modifier),
         ) {
+            if (customWallpaperEnabled) {
+                LauncherWallpaperLayer(
+                    appearanceStore = appearanceStore,
+                    touchState = wallpaperTouch,
+                    blurProgress = { controller.aggregatedBlur() },
+                    pauseAnimation = controller.isSettingsOpen,
+                )
+            }
+            Box(Modifier.fillMaxSize().background(HomeVignette))
             LauncherHome(
                 gridPreset = gridPreset,
                 slots = slots,

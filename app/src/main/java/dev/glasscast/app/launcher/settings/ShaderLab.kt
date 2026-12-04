@@ -1,19 +1,19 @@
 package dev.glasscast.app.launcher.settings
 
-import android.content.Context
-import android.graphics.BitmapFactory
 import android.graphics.RenderEffect
-import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,11 +22,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -38,20 +43,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeRenderEffect
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.glasscast.app.core.settings.AppearanceStore
+import dev.glasscast.app.launcher.home.WallpaperProceduralBackdrop
 import dev.glasscast.app.ui.shaders.WallpaperShaderPreset
 import dev.glasscast.app.ui.shaders.createWallpaperShader
 import dev.glasscast.app.ui.theme.GlassColors
@@ -61,31 +66,39 @@ import dev.glasscast.app.ui.theme.Motion
 import dev.glasscast.app.ui.theme.SegmentedTextRow
 import dev.glasscast.app.ui.theme.hairline
 import dev.glasscast.app.ui.theme.quietFill
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 private val PreviewShape = RoundedCornerShape(18.dp)
 
 /**
- * Interactive AGSL shader playground inside Settings > Appearance.
- * Lets the user pick any photo (via Android Photo Picker, zero permissions) or use a built-in
- * backdrop and touch/drag to test GPU shaders live.
+ * Interactive AGSL wallpaper studio inside Settings > Appearance.
+ * Persists a custom photo (via Android Photo Picker, zero permissions), lets the user toggle
+ * Home wallpaper usage on/off, and switch between clean photo ("None") and live GPU effects.
  */
 @Composable
-internal fun ShaderLab(isActive: Boolean) {
-    val context = LocalContext.current
+internal fun ShaderLab(
+    appearanceStore: AppearanceStore,
+    isActive: Boolean,
+) {
     val scope = rememberCoroutineScope()
     val tint = LocalGlassTint.current.color
 
-    var preset by remember { mutableStateOf(WallpaperShaderPreset.LIQUID) }
+    val enabled by appearanceStore.wallpaperEnabled.collectAsState()
+    val preset by appearanceStore.wallpaperShader.collectAsState()
+    val wallpaperVersion by appearanceStore.wallpaperVersion.collectAsState()
+
     var photo by remember { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(wallpaperVersion) {
+        photo = appearanceStore.loadWallpaperPhoto(maxEdge = 1080)
+    }
 
     val photoPicker = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
         if (uri != null) {
             scope.launch {
-                val decoded = loadScaledBitmap(context, uri, maxEdge = 1080)
-                if (decoded != null) photo = decoded
+                val saved = appearanceStore.saveWallpaperPhoto(uri)
+                if (saved && !enabled) {
+                    appearanceStore.setWallpaperEnabled(true)
+                }
             }
         }
     }
@@ -98,14 +111,21 @@ internal fun ShaderLab(isActive: Boolean) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text("Shader Lab", color = GlassColors.TextPrimary, fontSize = 15.sp)
+                Text("Wallpaper & Shaders", color = GlassColors.TextPrimary, fontSize = 15.sp)
                 Text(
-                    if (photo != null) "Custom photo · touch & drag" else "Interactive AGSL preview",
+                    when {
+                        !enabled -> "Using system wallpaper"
+                        preset == WallpaperShaderPreset.NONE -> "Active on Home · no effect"
+                        else -> "Active on Home · ${preset.label}"
+                    },
                     color = GlassColors.TextSubtle,
                     fontSize = 12.5.sp,
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 if (photo != null) {
                     Text(
                         "Reset",
@@ -113,12 +133,14 @@ internal fun ShaderLab(isActive: Boolean) {
                         fontSize = 13.sp,
                         modifier = Modifier
                             .clip(GlassShapes.Pill)
-                            .clickable { photo = null }
+                            .clickable {
+                                scope.launch { appearanceStore.clearWallpaperPhoto() }
+                            }
                             .padding(horizontal = 6.dp, vertical = 4.dp),
                     )
                 }
                 Text(
-                    "Pick photo",
+                    if (photo != null) "Change" else "Pick photo",
                     color = tint,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
@@ -148,9 +170,64 @@ internal fun ShaderLab(isActive: Boolean) {
         SegmentedTextRow(
             options = WallpaperShaderPreset.entries.map { it.label },
             selectedIndex = preset.ordinal,
-            onSelect = { preset = WallpaperShaderPreset.entries[it] },
+            onSelect = { appearanceStore.setWallpaperShader(WallpaperShaderPreset.entries[it]) },
             compact = true,
-            modifier = Modifier.padding(horizontal = SettingsInset - 4.dp),
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = SettingsInset - 4.dp),
+        )
+
+        Spacer(Modifier.height(6.dp))
+
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(role = Role.Switch) { appearanceStore.setWallpaperEnabled(!enabled) }
+                .padding(horizontal = SettingsInset, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Use on Home", color = GlassColors.TextPrimary, fontSize = 14.5.sp)
+                Text(
+                    if (enabled) "Replaces system wallpaper behind GlassCast" else "Off · keeps your Android wallpaper",
+                    color = GlassColors.TextSubtle,
+                    fontSize = 12.sp,
+                )
+            }
+            MinimalSwitch(checked = enabled, accent = tint)
+        }
+    }
+}
+
+@Composable
+private fun MinimalSwitch(checked: Boolean, accent: Color) {
+    val thumbOffset by animateDpAsState(
+        targetValue = if (checked) 18.dp else 2.dp,
+        animationSpec = Motion.SettleDp,
+        label = "switchThumb",
+    )
+    val trackColor by animateColorAsState(
+        targetValue = if (checked) accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.08f),
+        label = "switchTrack",
+    )
+    val thumbColor by animateColorAsState(
+        targetValue = if (checked) accent else GlassColors.TextMuted,
+        label = "switchDot",
+    )
+    Box(
+        Modifier
+            .size(width = 40.dp, height = 24.dp)
+            .clip(GlassShapes.Pill)
+            .background(trackColor)
+            .hairline(GlassShapes.Pill, alpha = if (checked) 0.34f else 0.14f),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(
+            Modifier
+                .offset(x = thumbOffset)
+                .size(20.dp)
+                .clip(CircleShape)
+                .background(thumbColor),
         )
     }
 }
@@ -164,6 +241,8 @@ private fun ShaderPreviewCanvas(
     modifier: Modifier = Modifier,
 ) {
     val supportsAgsl = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    val shaderActive = supportsAgsl && preset != WallpaperShaderPreset.NONE
+
     var size by remember { mutableStateOf(IntSize.Zero) }
     var timeSeconds by remember { mutableFloatStateOf(0f) }
     var touching by remember { mutableStateOf(false) }
@@ -178,14 +257,13 @@ private fun ShaderPreviewCanvas(
         label = "shaderTouch",
     )
     val hintAlpha by animateFloatAsState(
-        targetValue = if (hasInteracted) 0f else 1f,
+        targetValue = if (hasInteracted || !shaderActive) 0f else 1f,
         animationSpec = Motion.Settle,
         label = "shaderHint",
     )
 
-    // Tick at display refresh rate only while Settings is visible.
-    LaunchedEffect(isActive, supportsAgsl) {
-        if (!isActive || !supportsAgsl) return@LaunchedEffect
+    LaunchedEffect(isActive, shaderActive) {
+        if (!isActive || !shaderActive) return@LaunchedEffect
         var startNanos = -1L
         while (true) {
             withFrameNanos { nanos ->
@@ -211,7 +289,8 @@ private fun ShaderPreviewCanvas(
                     rippleOrigin = center
                 }
             }
-            .pointerInput(Unit) {
+            .pointerInput(shaderActive) {
+                if (!shaderActive) return@pointerInput
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
@@ -238,7 +317,7 @@ private fun ShaderPreviewCanvas(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    if (supportsAgsl && shader != null && size.width > 0 && size.height > 0) {
+                    renderEffect = if (shaderActive && shader != null && size.width > 0 && size.height > 0) {
                         shader.setFloatUniform("resolution", size.width.toFloat(), size.height.toFloat())
                         shader.setFloatUniform("time", timeSeconds)
                         shader.setFloatUniform("touch", touchPos.x, touchPos.y)
@@ -246,9 +325,11 @@ private fun ShaderPreviewCanvas(
                         shader.setFloatUniform("rippleOrigin", rippleOrigin.x, rippleOrigin.y)
                         shader.setFloatUniform("rippleAge", (timeSeconds - rippleStartTime).coerceAtLeast(0f))
                         shader.setFloatUniform("tint", tint.red, tint.green, tint.blue)
-                        renderEffect = RenderEffect
+                        RenderEffect
                             .createRuntimeShaderEffect(shader, "content")
                             .asComposeRenderEffect()
+                    } else {
+                        null
                     }
                 },
         ) {
@@ -260,13 +341,13 @@ private fun ShaderPreviewCanvas(
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
-                ProceduralBackdrop(tint = tint, modifier = Modifier.fillMaxSize())
+                WallpaperProceduralBackdrop(tint = tint, modifier = Modifier.fillMaxSize())
             }
         }
 
-        if (!supportsAgsl) {
+        if (!supportsAgsl && preset != WallpaperShaderPreset.NONE) {
             Text(
-                "Requires Android 13+",
+                "Effects require Android 13+",
                 color = GlassColors.TextMuted,
                 fontSize = 12.sp,
                 modifier = Modifier
@@ -287,72 +368,4 @@ private fun ShaderPreviewCanvas(
             )
         }
     }
-}
-
-/** High-contrast dark abstract backdrop so refraction and lens shaders read vividly out of the box. */
-@Composable
-private fun ProceduralBackdrop(tint: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier) {
-        drawRect(
-            brush = Brush.linearGradient(
-                colors = listOf(Color(0xFF0A0D14), Color(0xFF131826), Color(0xFF090B10)),
-                start = Offset.Zero,
-                end = Offset(size.width, size.height),
-            ),
-        )
-        // Accent orb top-left
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(tint.copy(alpha = 0.55f), Color.Transparent),
-                center = Offset(size.width * 0.28f, size.height * 0.32f),
-                radius = size.minDimension * 0.68f,
-            ),
-            radius = size.minDimension * 0.68f,
-            center = Offset(size.width * 0.28f, size.height * 0.32f),
-        )
-        // Warm secondary orb bottom-right
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(Color(0xFFF4A261).copy(alpha = 0.38f), Color.Transparent),
-                center = Offset(size.width * 0.76f, size.height * 0.72f),
-                radius = size.minDimension * 0.62f,
-            ),
-            radius = size.minDimension * 0.62f,
-            center = Offset(size.width * 0.76f, size.height * 0.72f),
-        )
-        // Subtle architectural grid lines so refraction/lens distortion is crisp and unmistakable
-        val step = 28.dp.toPx()
-        val lineColor = Color.White.copy(alpha = 0.09f)
-        var x = step
-        while (x < size.width) {
-            drawLine(lineColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
-            x += step
-        }
-        var y = step
-        while (y < size.height) {
-            drawLine(lineColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
-            y += step
-        }
-    }
-}
-
-private suspend fun loadScaledBitmap(
-    context: Context,
-    uri: Uri,
-    maxEdge: Int,
-): ImageBitmap? = withContext(Dispatchers.IO) {
-    runCatching {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(it, null, bounds)
-        }
-        val longest = maxOf(bounds.outWidth, bounds.outHeight)
-        if (longest <= 0) return@runCatching null
-        var sample = 1
-        while (longest / (sample * 2) >= maxEdge) sample *= 2
-        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
-        context.contentResolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(it, null, decodeOpts)?.asImageBitmap()
-        }
-    }.getOrNull()
 }

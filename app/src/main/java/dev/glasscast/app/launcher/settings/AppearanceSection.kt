@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.glasscast.app.core.settings.AppearanceStore
 import dev.glasscast.app.ui.theme.GlassColors
 import dev.glasscast.app.ui.theme.GlassShapes
 import dev.glasscast.app.ui.theme.GlassTint
@@ -29,6 +30,7 @@ import dev.glasscast.app.ui.theme.tintWash
 internal fun AppearanceSection(
     selected: GlassTint,
     onSelect: (GlassTint) -> Unit,
+    appearanceStore: AppearanceStore,
     isActive: Boolean,
 ) {
     Column(Modifier.fillMaxWidth()) {
@@ -52,7 +54,7 @@ internal fun AppearanceSection(
                 .padding(horizontal = SettingsInset - 5.dp),
         )
         Spacer(Modifier.height(14.dp))
-        ShaderLab(isActive = isActive)
+        ShaderLab(appearanceStore = appearanceStore, isActive = isActive)
     }
 }
 

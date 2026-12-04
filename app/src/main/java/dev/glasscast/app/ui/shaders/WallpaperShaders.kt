@@ -4,24 +4,29 @@ import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.annotation.RequiresApi
 
-/** Interactive AGSL shader presets for the Wallpaper Shader Lab. */
-enum class WallpaperShaderPreset(val label: String) {
-    LIQUID("Liquid"),
-    LENS("Lens"),
-    AURORA("Aurora"),
-    FLUTED("Fluted"),
+/** Interactive AGSL shader presets for the Wallpaper Shader Lab & Home background. */
+enum class WallpaperShaderPreset(val id: String, val label: String) {
+    NONE("none", "None"),
+    LIQUID("liquid", "Liquid"),
+    LENS("lens", "Lens"),
+    AURORA("aurora", "Aurora"),
+    FLUTED("fluted", "Fluted");
+
+    companion object {
+        fun byId(id: String?): WallpaperShaderPreset =
+            entries.firstOrNull { it.id == id } ?: LIQUID
+    }
 }
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-fun createWallpaperShader(preset: WallpaperShaderPreset): RuntimeShader =
-    RuntimeShader(
-        when (preset) {
-            WallpaperShaderPreset.LIQUID -> LIQUID_AGSL
-            WallpaperShaderPreset.LENS -> LENS_AGSL
-            WallpaperShaderPreset.AURORA -> AURORA_AGSL
-            WallpaperShaderPreset.FLUTED -> FLUTED_AGSL
-        },
-    )
+fun createWallpaperShader(preset: WallpaperShaderPreset): RuntimeShader? =
+    when (preset) {
+        WallpaperShaderPreset.NONE -> null
+        WallpaperShaderPreset.LIQUID -> RuntimeShader(LIQUID_AGSL)
+        WallpaperShaderPreset.LENS -> RuntimeShader(LENS_AGSL)
+        WallpaperShaderPreset.AURORA -> RuntimeShader(AURORA_AGSL)
+        WallpaperShaderPreset.FLUTED -> RuntimeShader(FLUTED_AGSL)
+    }
 
 /**
  * Expanding refractive water/glass ripple on tap + smooth liquid wake under the finger,
