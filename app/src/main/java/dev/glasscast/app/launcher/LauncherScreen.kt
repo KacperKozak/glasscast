@@ -2,32 +2,44 @@ package dev.glasscast.app.launcher
 
 import android.graphics.Rect
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect as ComposeRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import dev.glasscast.app.core.AppRepository
@@ -43,6 +55,10 @@ import dev.glasscast.app.core.icons.GestureSlot
 import dev.glasscast.app.core.icons.GestureSlotsStore
 import dev.glasscast.app.core.icons.PhosphorCatalog
 import dev.glasscast.app.core.icons.SlotDirection
+import kotlin.math.abs
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -56,7 +72,8 @@ fun LauncherScreen(
     gestureSlotsStore: GestureSlotsStore,
     onUpdateIconBounds: (Map<String, Rect>) -> Unit,
     onLaunchApp: (LaunchableApp, Rect?) -> Boolean,
-    onOverlayChanged: (Boolean) -> Unit,
+    onBlurProgressChanged: (Float) -> Unit,
+    onExpandNotifications: () -> Unit,
     isImeEnabled: () -> Boolean,
     onOpenImeSettings: () -> Unit,
     onOpenImePicker: () -> Unit,
@@ -73,6 +90,7 @@ fun LauncherScreen(
     val slotBounds = remember { mutableStateMapOf<Int, Rect>() }
     val homeLaunchSlots = remember { mutableMapOf<String, Int>() }
     fun iconFor(app: LaunchableApp): ImageVector = AppIconMapper.iconFor(app, overrides[app.packageName]).vector
+    fun hasIconOverride(app: LaunchableApp): Boolean = app.packageName in overrides
     fun slotIconFor(slot: GestureSlot): ImageVector? = slot.iconId?.let { PhosphorCatalog[it]?.vector }
 
     LaunchedEffect(apps) {
@@ -94,29 +112,49 @@ fun LauncherScreen(
     val searchHaze = rememberHazeState()
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
+    val searchProgress = remember { Animatable(0f).apply { updateBounds(0f, 1f) } }
+    val searchVisible by remember { derivedStateOf { searchProgress.value > 0.01f } }
+    val scope = rememberCoroutineScope()
+    var searchMotion by remember { mutableStateOf<Job?>(null) }
     var searchOpen by remember { mutableStateOf(false) }
+    val resultListState = rememberLazyListState()
+    var resultListBounds by remember { mutableStateOf<ComposeRect?>(null) }
+    var appDragging by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
     var optionsApp by remember { mutableStateOf<LaunchableApp?>(null) }
     var editingSlotIndex by remember { mutableStateOf<Int?>(null) }
     var pendingDropApp by remember { mutableStateOf<LaunchableApp?>(null) }
     var hideImeForDrag by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
-    val homeAlpha by animateFloatAsState(
-        targetValue = if (searchOpen) 0.01f else 1f,
-        animationSpec = tween(190),
-        label = "Home visibility",
-    )
     val modalOpen = settingsOpen || optionsApp != null || editingSlotIndex != null
-    val overlayOpen = searchOpen || modalOpen
+    val overlayOpen = searchVisible || searchOpen || modalOpen
     val imeVisible = WindowInsets.isImeVisible
     var searchImeWasVisible by remember { mutableStateOf(false) }
 
-    fun closeSearch() {
-        searchOpen = false
+    fun settleSearch(open: Boolean, initialVelocity: Float = 0f) {
+        searchOpen = open
+        searchMotion?.cancel()
+        searchMotion = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            searchProgress.animateTo(
+                targetValue = if (open) 1f else 0f,
+                animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                initialVelocity = initialVelocity,
+            )
+        }
+    }
+
+    fun closeSearch(initialVelocity: Float = 0f) {
+        settleSearch(open = false, initialVelocity = initialVelocity)
         hideImeForDrag = false
         query = ""
         focus.clearFocus()
         keyboard?.hide()
+    }
+
+    val blurCallback by rememberUpdatedState(onBlurProgressChanged)
+    val blurForModal by rememberUpdatedState(modalOpen)
+    LaunchedEffect(searchProgress) {
+        snapshotFlow { if (blurForModal) 1f else searchProgress.value }.collect { blurCallback(it) }
     }
 
     fun closeModal() {
@@ -187,7 +225,6 @@ fun LauncherScreen(
         }
     }
 
-    SideEffect { onOverlayChanged(overlayOpen) }
     BackHandler(enabled = overlayOpen) {
         if (modalOpen) closeModal() else closeSearch()
     }
@@ -203,12 +240,161 @@ fun LauncherScreen(
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
+    fun swipeMode(): SearchSwipe? = when {
+        settingsOpen || optionsApp != null || editingSlotIndex != null || appDragging -> null
+        searchOpen -> SearchSwipe.CLOSE
+        else -> SearchSwipe.OPEN
+    }
+    val canSwipeDown by rememberUpdatedState<(Offset) -> Boolean> { start ->
+        val inResults = resultListBounds?.contains(start) == true
+        // Inside the reversed list, let a downward drag reveal earlier rows until its edge.
+        !resultListState.canScrollForward || (!inResults && !resultListState.canScrollBackward)
+    }
+    val finishSwipe by rememberUpdatedState<(SearchSwipe, Float, Float, Float) -> Unit> { mode, progress, velocityY, progressVelocity ->
+        fun velocityToward(open: Boolean) =
+            if (open) progressVelocity.coerceIn(0f, 4f) else progressVelocity.coerceIn(-4f, 0f)
+
+        when (mode) {
+            SearchSwipe.OPEN -> {
+                val open = when {
+                    velocityY > 250f -> false
+                    velocityY < -450f -> true
+                    else -> progress > 0.38f
+                }
+                settleSearch(open, velocityToward(open))
+            }
+            SearchSwipe.CLOSE -> when {
+                velocityY < -250f -> settleSearch(open = true, initialVelocity = velocityToward(true))
+                velocityY > 450f || progress < 0.62f -> closeSearch(velocityToward(false))
+                else -> settleSearch(open = true)
+            }
+        }
+    }
+
+    val expandNotificationsCallback by rememberUpdatedState(onExpandNotifications)
+
+    Box(
+        Modifier.fillMaxSize().pointerInput(searchProgress) {
+            val dragRangePx = 260.dp.toPx()
+            val notifyTriggerPx = 44.dp.toPx()
+            val notifyFlickMinPx = 22.dp.toPx()
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val mode = swipeMode() ?: return@awaitEachGesture
+                val pass = if (mode == SearchSwipe.CLOSE) PointerEventPass.Initial else PointerEventPass.Main
+                if (pass == PointerEventPass.Main) awaitPointerEvent(pass)
+                if (mode == SearchSwipe.CLOSE && !canSwipeDown(down.position)) return@awaitEachGesture
+
+                val tracker = VelocityTracker()
+                tracker.addPointerInputChange(down)
+                var progress = searchProgress.value
+                var lastY = down.position.y
+                var lastSampleTime = down.uptimeMillis
+                var lastMotionTime = down.uptimeMillis
+                var lastMotionVelocity = 0f
+                var dragging = false
+                var pullingNotifications = false
+                var released = false
+                try {
+                    while (swipeMode() == mode) {
+                        val event = awaitPointerEvent(pass)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (change.isConsumed || event.changes.any { it.id != down.id && it.pressed }) break
+
+                        if (!change.pressed) {
+                            if (pullingNotifications) {
+                                change.consume()
+                                val displacementY = change.position.y - down.position.y
+                                val velocityY = if (change.uptimeMillis - lastMotionTime <= 40L) {
+                                    tracker.calculateVelocity().y
+                                } else {
+                                    0f
+                                }
+                                if (displacementY >= notifyFlickMinPx && velocityY > 350f) {
+                                    expandNotificationsCallback()
+                                }
+                            } else if (dragging) {
+                                change.consume()
+                                released = true
+                                val velocityY = if (change.uptimeMillis - lastMotionTime <= 40L) {
+                                    val estimate = tracker.calculateVelocity().y
+                                    if (estimate * lastMotionVelocity > 0f) estimate else lastMotionVelocity
+                                } else {
+                                    0f
+                                }
+                                finishSwipe(mode, progress, velocityY, -velocityY / dragRangePx)
+                            }
+                            break
+                        }
+
+                        val movementY = change.position.y - change.previousPosition.y
+                        if (abs(movementY) >= 1f) {
+                            // Fit the final direction so the earlier pull cannot outweigh a quick reversal.
+                            if (movementY * lastMotionVelocity < 0f) {
+                                tracker.resetTracking()
+                                tracker.addPosition(lastSampleTime, change.previousPosition)
+                            }
+                            lastMotionVelocity = movementY * 1000f / (change.uptimeMillis - lastSampleTime).coerceAtLeast(8L)
+                            lastMotionTime = change.uptimeMillis
+                        }
+                        tracker.addPointerInputChange(change)
+                        lastSampleTime = change.uptimeMillis
+                        if (!dragging && !pullingNotifications) {
+                            val displacement = change.position - down.position
+                            if (abs(displacement.x) > viewConfiguration.touchSlop &&
+                                abs(displacement.x) > abs(displacement.y)
+                            ) break
+                            if (abs(displacement.y) > viewConfiguration.touchSlop) {
+                                if (mode == SearchSwipe.OPEN && displacement.y > 0f) {
+                                    pullingNotifications = true
+                                } else if ((displacement.y < 0f) != (mode == SearchSwipe.OPEN)) {
+                                    break
+                                } else {
+                                    searchMotion?.cancel()
+                                    progress = searchProgress.value
+                                    dragging = true
+                                    lastY += if (mode == SearchSwipe.OPEN) {
+                                        -viewConfiguration.touchSlop
+                                    } else {
+                                        viewConfiguration.touchSlop
+                                    }
+                                }
+                            }
+                        }
+
+                        if (pullingNotifications) {
+                            change.consume()
+                            val displacementY = change.position.y - down.position.y
+                            if (displacementY >= notifyTriggerPx) {
+                                expandNotificationsCallback()
+                                break
+                            }
+                        } else if (dragging) {
+                            change.consume()
+                            progress = (progress - (change.position.y - lastY) / dragRangePx).coerceIn(0f, 1f)
+                            lastY = change.position.y
+                            val next = progress
+                            searchMotion = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                searchProgress.snapTo(next)
+                            }
+                        } else if (pass == PointerEventPass.Initial) {
+                            // A long-press app drag or text selection can claim the pointer first.
+                            awaitPointerEvent(PointerEventPass.Final)
+                            if (change.isConsumed) break
+                        }
+                    }
+                } finally {
+                    if (dragging && !released) settleSearch(open = mode == SearchSwipe.CLOSE)
+                }
+            }
+        },
+    ) {
         LauncherHome(
             gridPreset = gridPreset,
             slots = slots,
             appsByPackage = appsByPackage,
             iconFor = ::iconFor,
+            hasIconOverride = ::hasIconOverride,
             slotIconFor = ::slotIconFor,
             onLaunch = { app, bounds ->
                 val origin = slotBounds.entries.firstOrNull { it.value == bounds }?.key
@@ -220,23 +406,24 @@ fun LauncherScreen(
             },
             onEditSlot = { editingSlotIndex = it },
             onReportSlotBounds = { index, _, bounds -> slotBounds[index] = bounds },
-            onOpenSearch = { searchOpen = true },
+            onOpenSearch = { settleSearch(open = true) },
             onOpenSettings = { settingsOpen = true },
             modifier = Modifier
                 // Keep recording the Home layer for Haze while fading its direct draw.
-                .graphicsLayer { alpha = homeAlpha }
+                .graphicsLayer {
+                    val progress = searchProgress.value
+                    alpha = 1f - progress
+                    scaleX = 1f - 0.04f * progress
+                    scaleY = scaleX
+                }
                 .hazeSource(homeHaze)
                 .then(
                     if (overlayOpen) Modifier.clearAndSetSemantics { hideFromAccessibility() }
-                    else Modifier.onLauncherSwipe(up = true) { searchOpen = true },
+                    else Modifier,
                 ),
         )
 
-        AnimatedVisibility(
-            visible = searchOpen,
-            enter = fadeIn(tween(190)),
-            exit = fadeOut(tween(140)),
-        ) {
+        if (searchOpen || searchVisible) {
             val clips by clipboardStore.items.collectAsState()
             val snippets by snippetStore.snippets.collectAsState()
             val results = remember(query, apps, clips, snippets) {
@@ -249,6 +436,9 @@ fun LauncherScreen(
                 results = results,
                 onExecute = ::executeResult,
                 iconFor = ::iconFor,
+                hasIconOverride = ::hasIconOverride,
+                listState = resultListState,
+                onResultListBounds = { resultListBounds = it },
                 gridPreset = gridPreset,
                 slots = slots,
                 appsByPackage = appsByPackage,
@@ -258,11 +448,17 @@ fun LauncherScreen(
                     hideImeForDrag = true
                     keyboard?.hide()
                 },
+                onAppDragChanged = { appDragging = it },
                 onDropApp = ::dropAppInSlot,
-                onClose = ::closeSearch,
+                onClose = { closeSearch() },
                 active = searchOpen && !modalOpen,
                 hazeState = homeHaze,
                 modifier = Modifier
+                    .graphicsLayer {
+                        val progress = searchProgress.value
+                        alpha = progress
+                        translationY = (1f - progress) * 44.dp.toPx()
+                    }
                     .hazeSource(searchHaze)
                     .then(
                         if (modalOpen) Modifier.clearAndSetSemantics { hideFromAccessibility() }
@@ -338,3 +534,5 @@ fun LauncherScreen(
         }
     }
 }
+
+private enum class SearchSwipe { OPEN, CLOSE }

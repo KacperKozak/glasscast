@@ -30,13 +30,9 @@ object CommandEngine {
             results.add(CastResult.Calculation(expression = q, answer = answer))
         }
 
-        // 2. Empty query: show recent apps / clips / snippets
+        // 2. Empty query: keep it clean and non-scrollable — only recent clipboard items
         if (q.isEmpty()) {
-            if (includeApps) {
-                results.addAll(apps.take(8).map { CastResult.AppMatch(it, 0) })
-            }
-            results.addAll(snippets.take(3).map { CastResult.SnippetMatch(it, it.content()) })
-            results.addAll(clips.take(4).map { CastResult.ClipboardMatch(it) })
+            results.addAll(clips.take(3).map { CastResult.ClipboardMatch(it) })
             return results
         }
 

@@ -24,8 +24,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -107,19 +108,23 @@ internal fun SearchOverlay(
     results: List<CastResult>,
     onExecute: (CastResult, Rect?) -> Unit,
     iconFor: (LaunchableApp) -> ImageVector,
+    hasIconOverride: (LaunchableApp) -> Boolean,
+    listState: LazyListState,
+    onResultListBounds: (ComposeRect) -> Unit,
     gridPreset: GridPreset,
     slots: List<GestureSlot>,
     appsByPackage: Map<String, LaunchableApp>,
     slotIconFor: (GestureSlot) -> ImageVector?,
     onAppOptions: (LaunchableApp) -> Unit,
     onStartAppDrag: () -> Unit,
+    onAppDragChanged: (Boolean) -> Unit,
     onDropApp: (LaunchableApp, Int) -> Unit,
     onClose: () -> Unit,
     active: Boolean,
     hazeState: HazeState,
     modifier: Modifier = Modifier,
 ) {
-    val listState = rememberLazyListState()
+    val showHint = query.isEmpty() && results.isEmpty()
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(active) {
@@ -142,6 +147,7 @@ internal fun SearchOverlay(
         val app = draggedApp
         val target = hitTest()
         draggedApp = null
+        onAppDragChanged(false)
         hovered = null
         dropBounds.clear()
         if (commit && app != null && target != null) onDropApp(app, target)
@@ -153,7 +159,6 @@ internal fun SearchOverlay(
     ) {
         Column(
             Modifier.fillMaxSize()
-                .onLauncherSwipe(up = false) { dismiss.value() }
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .imePadding()
@@ -170,6 +175,7 @@ internal fun SearchOverlay(
                         .fillMaxWidth()
                         .heightIn(max = maxHeight * 0.79f)
                         .align(Alignment.BottomCenter)
+                        .onGloballyPositioned { onResultListBounds(it.boundsInRoot()) }
                         .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                         .drawWithContent {
                             drawContent()
@@ -189,11 +195,25 @@ internal fun SearchOverlay(
                     reverseLayout = true,
                     contentPadding = PaddingValues(vertical = 6.dp),
                 ) {
+                    if (showHint) {
+                        item {
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                Text(
+                                    "Type to search apps, math (25*4), or clips",
+                                    color = GlassColors.TextMuted,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.glassSurface(GlassShapes.Pill, GlassColors.Card.copy(alpha = 0.48f))
+                                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                                )
+                            }
+                        }
+                    }
                     itemsIndexed(results) { index, result ->
                         val app = (result as? CastResult.AppMatch)?.app
                         ResultRow(
                             result = result,
                             appIcon = app?.let(iconFor),
+                            appBitmap = app?.takeUnless(hasIconOverride)?.icon,
                             highlighted = index == 0 && query.isNotBlank(),
                             onClick = { bounds -> onExecute(result, bounds) },
                             onLongClick = app?.let { { onAppOptions(it) } },
@@ -203,6 +223,7 @@ internal fun SearchOverlay(
                                         onStartAppDrag()
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         draggedApp = matchedApp
+                                        onAppDragChanged(true)
                                     }
                                     ghostRoot = pointer
                                 }
@@ -217,7 +238,7 @@ internal fun SearchOverlay(
             GlassSearchField(
                 query = query,
                 onQueryChange = onQueryChange,
-                placeholder = "Apps, math, clips, >commands…",
+                placeholder = if (showHint) "Search" else "Apps, math, clips, >commands…",
                 label = "Search apps and commands",
                 modifier = Modifier.padding(bottom = 10.dp),
                 textModifier = Modifier.focusRequester(focusRequester),
@@ -261,7 +282,12 @@ internal fun SearchOverlay(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(iconFor(app), contentDescription = null, tint = GlassColors.Accent, modifier = Modifier.size(16.dp))
+                LauncherAppIcon(
+                    app.takeUnless(hasIconOverride)?.icon,
+                    iconFor(app),
+                    Modifier.size(16.dp),
+                    tint = GlassColors.Accent,
+                )
                 Text(
                     app.label, color = GlassColors.TextPrimary, fontSize = 12.sp,
                     modifier = Modifier.widthIn(max = 160.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -384,6 +410,7 @@ internal fun GlassSearchField(
 private fun ResultRow(
     result: CastResult,
     appIcon: ImageVector?,
+    appBitmap: ImageBitmap?,
     highlighted: Boolean,
     onClick: (Rect?) -> Unit,
     onLongClick: (() -> Unit)?,
@@ -453,7 +480,11 @@ private fun ResultRow(
                 (if (result.id.startsWith("ime")) PhosphorIcons.Regular.Keyboard else PhosphorIcons.Regular.Gear) to GlassColors.Accent
             is CastResult.WebSearch -> PhosphorIcons.Regular.Globe to GlassColors.TextMuted
         }
-        GlassIconBadge(icon, tint)
+        if (appBitmap != null) {
+            LauncherAppIcon(appBitmap, icon, Modifier.size(36.dp))
+        } else {
+            GlassIconBadge(icon, tint)
+        }
         Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             when (result) {

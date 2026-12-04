@@ -1,13 +1,21 @@
 package dev.glasscast.app.launcher
 
 import android.graphics.Rect
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateOffsetAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -21,25 +29,36 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect as ComposeRect
+import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.boundsInWindow
@@ -55,6 +74,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.adamglin.PhosphorIcons
@@ -84,8 +104,11 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private const val SlotHoldMillis = 420L
+private const val SlotFlickMillis = 190L
+private const val ChainRevealDelayMillis = 135L
 
 @Composable
 internal fun LauncherHome(
@@ -93,6 +116,7 @@ internal fun LauncherHome(
     slots: List<GestureSlot>,
     appsByPackage: Map<String, LaunchableApp>,
     iconFor: (LaunchableApp) -> ImageVector,
+    hasIconOverride: (LaunchableApp) -> Boolean,
     slotIconFor: (GestureSlot) -> ImageVector?,
     onLaunch: (LaunchableApp, Rect?) -> Unit,
     onEditSlot: (Int) -> Unit,
@@ -102,6 +126,16 @@ internal fun LauncherHome(
     modifier: Modifier = Modifier,
 ) {
     var drag by remember(gridPreset) { mutableStateOf<SlotDrag?>(null) }
+    val clusterAlpha by animateFloatAsState(
+        targetValue = if (drag == null) 1f else 0.14f,
+        animationSpec = tween(durationMillis = 120),
+        label = "clusterAlpha",
+    )
+    val searchPillAlpha by animateFloatAsState(
+        targetValue = if (drag == null) 1f else 0.18f,
+        animationSpec = tween(durationMillis = 120),
+        label = "searchPillAlpha",
+    )
     Box(
         modifier
             .fillMaxSize()
@@ -135,29 +169,31 @@ internal fun LauncherHome(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
-                .padding(start = 22.dp, end = 22.dp, bottom = 14.dp),
+                .padding(bottom = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             GestureSlotsCluster(
                 gridPreset, slots, appsByPackage, iconFor, slotIconFor,
                 onLaunch, onEditSlot, onReportSlotBounds,
                 onDrag = { drag = it },
-                modifier = Modifier.graphicsLayer { alpha = if (drag == null) 1f else 0f },
+                modifier = Modifier.graphicsLayer { alpha = clusterAlpha },
             )
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(34.dp))
             HomeSearchPill(
                 onOpenSearch,
-                modifier = Modifier.graphicsLayer { alpha = if (drag == null) 1f else 0.20f },
+                modifier = Modifier.padding(horizontal = 22.dp)
+                    .graphicsLayer { alpha = searchPillAlpha },
             )
         }
         drag?.let { active ->
             val slot = slots.getOrNull(active.slotIndex)
             if (slot != null) {
-                val centerIcon = slotIconFor(slot)
-                    ?: slot.primaryPackage?.let(appsByPackage::get)?.let(iconFor)
-                    ?: PhosphorIcons.Regular.Folder
+                val centerApp = slot.centerPackage?.let(appsByPackage::get)
+                val centerIcon = centerApp?.let(iconFor) ?: slotIconFor(slot) ?: PhosphorIcons.Regular.Folder
                 DirectionalPreview(
-                    slot, active, centerIcon, appsByPackage, iconFor, Modifier.matchParentSize(),
+                    slot, active, centerIcon,
+                    centerApp?.takeUnless(hasIconOverride)?.icon,
+                    appsByPackage, iconFor, hasIconOverride, Modifier.matchParentSize(),
                 )
             }
         }
@@ -186,19 +222,86 @@ private fun HomeClock(modifier: Modifier = Modifier) {
             modifier = Modifier.padding(start = 2.dp),
         )
         Spacer(Modifier.height(26.dp))
-        GlassSectionLabel(
-            text = today.month.getDisplayName(TextStyle.FULL_STANDALONE, locale),
-            modifier = Modifier.padding(start = 6.dp),
-            color = GlassColors.TextPrimary.copy(alpha = 0.62f),
-        )
-        Spacer(Modifier.height(10.dp))
-        WeekStrip(today, locale)
+        HomeCalendar(today, locale)
+    }
+}
+
+private enum class CalendarMode { COMPACT_DAY, ONE_WEEK, THREE_WEEKS }
+
+@Composable
+private fun HomeCalendar(today: LocalDate, locale: Locale) {
+    var mode by remember { mutableStateOf(CalendarMode.ONE_WEEK) }
+    val haptic = LocalHapticFeedback.current
+    Column(
+        Modifier.fillMaxWidth()
+            .pointerInput(haptic) {
+                val swipeDistance = 32.dp.toPx()
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    val startMode = mode
+                    var nextMode: CalendarMode? = null
+                    var horizontal = false
+                    var sign = 0f
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (change.isConsumed || event.changes.any { it.id != down.id && it.pressed }) break
+
+                        val delta = change.position - down.position
+                        if (nextMode == null && change.pressed) {
+                            if (maxOf(abs(delta.x), abs(delta.y)) <= viewConfiguration.touchSlop) continue
+                            horizontal = abs(delta.x) > abs(delta.y)
+                            sign = if ((if (horizontal) delta.x else delta.y) > 0f) 1f else -1f
+                            nextMode = when {
+                                horizontal && startMode == CalendarMode.COMPACT_DAY -> CalendarMode.ONE_WEEK
+                                horizontal && startMode == CalendarMode.ONE_WEEK -> CalendarMode.COMPACT_DAY
+                                !horizontal && sign > 0f && startMode == CalendarMode.ONE_WEEK -> CalendarMode.THREE_WEEKS
+                                !horizontal && sign < 0f && startMode == CalendarMode.THREE_WEEKS -> CalendarMode.ONE_WEEK
+                                else -> null
+                            } ?: break
+                        }
+                        if (nextMode != null) {
+                            change.consume()
+                            if (!change.pressed && (if (horizontal) delta.x else delta.y) * sign >= swipeDistance) {
+                                mode = nextMode
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        }
+                        if (!change.pressed) break
+                    }
+                }
+            }
+            .animateContentSize(spring()),
+    ) {
+        if (mode == CalendarMode.COMPACT_DAY) {
+            GlassPill(
+                modifier = Modifier.padding(start = 6.dp),
+                contentPadding = PaddingValues(horizontal = 15.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    "${today.dayOfWeek.getDisplayName(TextStyle.SHORT, locale).uppercase(locale)} · ${today.dayOfMonth}",
+                    color = GlassColors.TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        } else {
+            GlassSectionLabel(
+                text = today.month.getDisplayName(TextStyle.FULL_STANDALONE, locale),
+                modifier = Modifier.padding(start = 6.dp),
+                color = GlassColors.TextPrimary.copy(alpha = 0.62f),
+            )
+            Spacer(Modifier.height(10.dp))
+            val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+            repeat(if (mode == CalendarMode.THREE_WEEKS) 3 else 1) { week ->
+                WeekStrip(monday.plusWeeks(week.toLong()), today, locale)
+            }
+        }
     }
 }
 
 @Composable
-private fun WeekStrip(today: LocalDate, locale: Locale) {
-    val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+private fun WeekStrip(monday: LocalDate, today: LocalDate, locale: Locale) {
     Row(Modifier.fillMaxWidth()) {
         repeat(7) { index ->
             val date = monday.plusDays(index.toLong())
@@ -248,7 +351,7 @@ private fun Modifier.luminousGlow(): Modifier = drawBehind {
 
 private data class SlotAim(val direction: SlotDirection, val stepIndex: Int)
 
-private data class SlotDrag(val slotIndex: Int, val centerInRoot: Offset, val aim: SlotAim)
+private data class SlotDrag(val slotIndex: Int, val centerInRoot: Offset, val aim: SlotAim?)
 
 @Composable
 private fun GestureSlotsCluster(
@@ -263,41 +366,50 @@ private fun GestureSlotsCluster(
     onDrag: (SlotDrag?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier.widthIn(max = 264.dp).fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        repeat(gridPreset.rows) { row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)) {
-                repeat(gridPreset.columns) { column ->
-                    val index = row * gridPreset.columns + column
-                    val slot = slots.getOrNull(index) ?: GestureSlot(index)
-                    if (slot.isEmpty) {
-                        Box(
-                            Modifier.size(46.dp)
-                                .clickable(onClickLabel = "Edit folder") { onEditSlot(index) },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                PhosphorIcons.Regular.Plus,
-                                contentDescription = "Empty folder #${index + 1}",
-                                tint = GlassColors.TextMuted,
-                                modifier = Modifier.size(26.dp),
+    BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val columns = gridPreset.columns
+        val clusterWidth = maxWidth * 0.78f
+        val gap = 14.dp
+        val cellSize = ((clusterWidth - gap * (columns - 1)) / columns).coerceIn(46.dp, 64.dp)
+        val iconSize = (cellSize * 0.68f).coerceIn(30.dp, 46.dp)
+        Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+            repeat(gridPreset.rows) { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    repeat(columns) { column ->
+                        val index = row * columns + column
+                        val slot = slots.getOrNull(index) ?: GestureSlot(index)
+                        if (slot.isEmpty && slot.iconId == null) {
+                            Box(
+                                Modifier.size(cellSize)
+                                    .clickable(onClickLabel = "Edit folder") { onEditSlot(index) }
+                                    .semantics { contentDescription = "Empty folder #${index + 1}" },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    Modifier.size(8.dp)
+                                        .background(GlassColors.TextPrimary.copy(alpha = 0.34f), CircleShape),
+                                )
+                            }
+                        } else {
+                            val primary = slot.primaryPackage?.let(appsByPackage::get)
+                            val isFolder = slot.hasDirectionalApps() || slot.iconId != null
+                            GestureSlotTile(
+                                slot = slot,
+                                label = if (isFolder) "Folder #${index + 1}" else primary?.label ?: "Folder #${index + 1}",
+                                icon = slotIconFor(slot) ?: if (isFolder) PhosphorIcons.Regular.Folder
+                                    else primary?.let(iconFor) ?: PhosphorIcons.Regular.Folder,
+                                bitmap = if (isFolder) null else primary?.icon,
+                                isFolder = isFolder,
+                                cellSize = cellSize,
+                                iconSize = iconSize,
+                                onDrag = onDrag,
+                                onLaunch = { pkg, bounds ->
+                                    pkg?.let(appsByPackage::get)?.let { onLaunch(it, bounds) }
+                                },
+                                onEdit = { onEditSlot(index) },
+                                onReportBounds = { onReportSlotBounds(index, slot, it) },
                             )
                         }
-                    } else {
-                        val primary = slot.primaryPackage?.let(appsByPackage::get)
-                        GestureSlotTile(
-                            slot = slot,
-                            label = primary?.label ?: "Folder #${index + 1}",
-                            icon = slotIconFor(slot) ?: primary?.let(iconFor) ?: PhosphorIcons.Regular.Folder,
-                            onDrag = onDrag,
-                            onLaunch = { pkg, bounds ->
-                                pkg?.let(appsByPackage::get)?.let { onLaunch(it, bounds) }
-                            },
-                            onEdit = { onEditSlot(index) },
-                            onReportBounds = { onReportSlotBounds(index, slot, it) },
-                        )
                     }
                 }
             }
@@ -310,26 +422,55 @@ private fun GestureSlotTile(
     slot: GestureSlot,
     label: String,
     icon: ImageVector,
+    bitmap: ImageBitmap?,
+    isFolder: Boolean,
+    cellSize: Dp,
+    iconSize: Dp,
     onDrag: (SlotDrag?) -> Unit,
     onLaunch: (String?, Rect?) -> Unit,
     onEdit: () -> Unit,
     onReportBounds: (Rect) -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
     var bounds by remember { mutableStateOf<Rect?>(null) }
     var slotCenterInRoot by remember { mutableStateOf(Offset.Zero) }
+    var pullTarget by remember { mutableStateOf(Offset.Zero) }
+    val pullOffset by animateOffsetAsState(
+        targetValue = pullTarget,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+        label = "slotPull",
+    )
+    val launchPulse = remember { Animatable(0f) }
     val dragCallback by rememberUpdatedState(onDrag)
     val launchCallback by rememberUpdatedState(onLaunch)
     val editCallback by rememberUpdatedState(onEdit)
     val tapPackage = slot.centerPackage ?: slot.primaryPackage
 
+    fun triggerLaunchPulse() {
+        scope.launch {
+            launchPulse.snapTo(0.01f)
+            launchPulse.animateTo(1f, tween(durationMillis = 240))
+            launchPulse.snapTo(0f)
+        }
+    }
+
+    fun tap() {
+        if (slot.isEmpty) onEdit() else {
+            triggerLaunchPulse()
+            onLaunch(tapPackage, bounds)
+        }
+    }
+    val tapCallback by rememberUpdatedState(::tap)
+    val pulseCallback by rememberUpdatedState(::triggerLaunchPulse)
+
     Box(
-        modifier = Modifier.size(46.dp)
+        modifier = Modifier.size(cellSize)
             .onGloballyPositioned { slotCenterInRoot = it.boundsInRoot().center }
             .semantics(mergeDescendants = true) {
                 contentDescription = label
                 onClick(label = "Open $label") {
-                    onLaunch(tapPackage, bounds)
+                    tap()
                     true
                 }
                 onLongClick(label = "Edit folder") {
@@ -339,58 +480,135 @@ private fun GestureSlotTile(
             }
             .pointerInput(slot) {
                 val holdSlop = 18.dp.toPx()
-                val dragSlop = 24.dp.toPx()
-                val deepDragStart = 64.dp.toPx()
-                val stepDistance = 42.dp.toPx()
+                val dragSlop = 22.dp.toPx()
+                val unlockDeadzone = 16.dp.toPx()
+                val maxPullPx = 10.dp.toPx()
+                val flickThreshold = 900.dp.toPx()
+                val deepDragStart = 72.dp.toPx()
+                val stepDistance = 64.dp.toPx()
+                val maxSideCancelPx = 175.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()
+                    val tracker = VelocityTracker()
+                    tracker.addPointerInputChange(down)
+                    val startTimeMs = down.uptimeMillis
+                    var lastMoveTime = startTimeMs
                     var canHold = true
-                    var remaining = SlotHoldMillis
+                    var holdRemaining = SlotHoldMillis
+                    var lockedDirection: SlotDirection? = null
                     var aim: SlotAim? = null
                     var dragged = false
+                    var dragStartTimeMs = 0L
+                    var previewRevealed = false
                     try {
                         while (true) {
-                            val event = if (canHold) withTimeoutOrNull(remaining) { awaitPointerEvent() }
-                                else awaitPointerEvent()
-                            if (event == null) {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                editCallback()
-                                break
+                            val timeoutMs = when {
+                                canHold -> holdRemaining
+                                dragged && !previewRevealed -> (ChainRevealDelayMillis - (lastMoveTime - dragStartTimeMs)).coerceAtLeast(1L)
+                                else -> null
                             }
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            val event = if (timeoutMs != null) {
+                                withTimeoutOrNull(timeoutMs) { awaitPointerEvent() }
+                            } else {
+                                awaitPointerEvent()
+                            }
+                            if (event == null) {
+                                if (canHold) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    editCallback()
+                                    break
+                                } else if (dragged && !previewRevealed) {
+                                    previewRevealed = true
+                                    pullTarget = Offset.Zero
+                                    if (aim != null) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    dragCallback(SlotDrag(slot.index, slotCenterInRoot, aim))
+                                    continue
+                                }
+                            }
+                            val change = event!!.changes.firstOrNull { it.id == down.id } ?: break
                             if (change.isConsumed || event.changes.any { it.id != down.id && it.pressed }) break
 
-                            val elapsed = change.uptimeMillis - down.uptimeMillis
+                            if (change.pressed) {
+                                tracker.addPointerInputChange(change)
+                                lastMoveTime = change.uptimeMillis
+                            }
+                            val elapsed = change.uptimeMillis - startTimeMs
                             val displacement = change.position - down.position
                             val distance = displacement.getDistance()
                             canHold = canHold && distance < holdSlop
-                            remaining = (SlotHoldMillis - elapsed).coerceAtLeast(1)
+                            holdRemaining = (SlotHoldMillis - elapsed).coerceAtLeast(1L)
                             change.consume()
 
-                            val axisDistance = maxOf(abs(displacement.x), abs(displacement.y))
-                            dragged = dragged || distance >= dragSlop
-                            val nextAim = if (dragged && distance >= dragSlop) {
-                                val direction = displacement.slotDirection()
-                                val step = if (axisDistance <= deepDragStart) 0
-                                    else 1 + ((axisDistance - deepDragStart) / stepDistance).toInt()
-                                SlotAim(direction, step.coerceAtMost(slot.appsFor(direction).lastIndex.coerceAtLeast(0)))
-                            } else {
-                                null
+                            if (!dragged && distance >= dragSlop) {
+                                dragged = true
+                                dragStartTimeMs = change.uptimeMillis
                             }
-                            if (aim != nextAim) {
-                                aim = nextAim
-                                if (aim != null) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                dragCallback(aim?.let { SlotDrag(slot.index, slotCenterInRoot, it) })
+                            if (lockedDirection == null && dragged && distance >= dragSlop) {
+                                lockedDirection = displacement.slotDirection()
+                            } else if (lockedDirection != null) {
+                                val along = displacement.axisProjection(lockedDirection)
+                                if (along < unlockDeadzone) {
+                                    lockedDirection = null
+                                }
+                            }
+
+                            if (dragged && !previewRevealed && change.pressed) {
+                                if (change.uptimeMillis - dragStartTimeMs >= ChainRevealDelayMillis) {
+                                    previewRevealed = true
+                                    pullTarget = Offset.Zero
+                                } else {
+                                    // Subtle tactile pull on the folder icon during a fast flick before the chain blooms.
+                                    val dir = lockedDirection
+                                    pullTarget = when (dir) {
+                                        SlotDirection.UP -> Offset(0f, -(displacement.axisProjection(dir) * 0.22f).coerceIn(0f, maxPullPx))
+                                        SlotDirection.DOWN -> Offset(0f, (displacement.axisProjection(dir) * 0.22f).coerceIn(0f, maxPullPx))
+                                        SlotDirection.LEFT -> Offset(-(displacement.axisProjection(dir) * 0.22f).coerceIn(0f, maxPullPx), 0f)
+                                        SlotDirection.RIGHT -> Offset((displacement.axisProjection(dir) * 0.22f).coerceIn(0f, maxPullPx), 0f)
+                                        else -> Offset.Zero
+                                    }
+                                }
+                            }
+
+                            val nextAim = lockedDirection?.let { direction ->
+                                val alongAxis = displacement.axisProjection(direction).coerceAtLeast(0f)
+                                val perpAxis = displacement.perpProjection(direction)
+                                val fast = !previewRevealed || elapsed < SlotFlickMillis ||
+                                    (!change.pressed && change.uptimeMillis - lastMoveTime <= 40L &&
+                                        tracker.calculateVelocity().let {
+                                            Offset(it.x, it.y).axisProjection(direction) > flickThreshold
+                                        })
+                                val appsCount = slot.appsFor(direction).size
+                                val maxAlong = deepDragStart + maxOf(appsCount - 1, 0) * stepDistance + stepDistance * 1.1f
+                                val canceledByDistance = !fast && (alongAxis > maxAlong || perpAxis > maxSideCancelPx)
+                                val step = when {
+                                    canceledByDistance -> -1
+                                    fast || alongAxis <= deepDragStart -> 0
+                                    else -> (1 + ((alongAxis - deepDragStart) / stepDistance).toInt())
+                                        .coerceAtMost((appsCount - 1).coerceAtLeast(0))
+                                }
+                                SlotAim(direction, step)
+                            }
+                            val changedAim = aim != nextAim
+                            aim = nextAim
+                            if (previewRevealed && (changedAim || !change.pressed)) {
+                                if (changedAim && aim != null && change.pressed) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                if (change.pressed) {
+                                    dragCallback(SlotDrag(slot.index, slotCenterInRoot, aim))
+                                }
                             }
                             if (!change.pressed) {
+                                pullTarget = Offset.Zero
                                 val pkg = aim?.let { slot.appsFor(it.direction).getOrNull(it.stepIndex) }
                                 when {
                                     pkg != null -> {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        pulseCallback()
                                         launchCallback(pkg, bounds)
                                     }
-                                    !dragged && elapsed < SlotHoldMillis -> launchCallback(tapPackage, bounds)
+                                    !dragged && elapsed < SlotHoldMillis -> tapCallback()
                                     canHold && elapsed >= SlotHoldMillis -> {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         editCallback()
@@ -400,28 +618,90 @@ private fun GestureSlotTile(
                             }
                         }
                     } finally {
-                        if (aim != null) dragCallback(null)
+                        pullTarget = Offset.Zero
+                        if (previewRevealed) dragCallback(null)
                     }
                 }
             },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            icon,
-            contentDescription = null,
-            tint = GlassColors.TextPrimary,
-            modifier = Modifier.size(26.dp).onGloballyPositioned {
-                val updated = it.boundsInWindow().toAndroidRect()
-                bounds = updated
-                onReportBounds(updated)
-            },
-        )
+        val pulse = launchPulse.value
+        val activeScale = when {
+            pulse > 0f -> 1f + 0.16f * (1f - pulse)
+            pullOffset != Offset.Zero -> 1.07f
+            else -> 1f
+        }
+        Box(
+            Modifier.size(iconSize)
+                .drawBehind {
+                    if (pulse > 0f) {
+                        val ringRadius = size.maxDimension * (0.48f + 0.44f * pulse)
+                        val alpha = (1f - pulse) * 0.65f
+                        drawCircle(
+                            color = GlassColors.Accent.copy(alpha = alpha * 0.28f),
+                            radius = ringRadius,
+                        )
+                        drawCircle(
+                            color = GlassColors.Accent.copy(alpha = alpha),
+                            radius = ringRadius,
+                            style = Stroke(width = 2.dp.toPx()),
+                        )
+                    }
+                }
+                .graphicsLayer {
+                    translationX = pullOffset.x
+                    translationY = pullOffset.y
+                    scaleX = activeScale
+                    scaleY = activeScale
+                }
+                .onGloballyPositioned {
+                    val updated = it.boundsInWindow().toAndroidRect()
+                    bounds = updated
+                    onReportBounds(updated)
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            LauncherAppIcon(
+                bitmap = bitmap,
+                fallback = icon,
+                modifier = Modifier.size(if (isFolder) iconSize * 0.78f else iconSize),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun LauncherAppIcon(
+    bitmap: ImageBitmap?,
+    fallback: ImageVector,
+    modifier: Modifier = Modifier,
+    label: String? = null,
+    tint: Color = GlassColors.TextPrimary,
+) {
+    if (bitmap != null) {
+        Image(bitmap, contentDescription = label, modifier = modifier.clip(RoundedCornerShape(28)))
+    } else {
+        Icon(fallback, contentDescription = label, tint = tint, modifier = modifier)
     }
 }
 
 private fun Offset.slotDirection(): SlotDirection = when {
     abs(x) > abs(y) -> if (x < 0) SlotDirection.LEFT else SlotDirection.RIGHT
     else -> if (y < 0) SlotDirection.UP else SlotDirection.DOWN
+}
+
+private fun Offset.axisProjection(direction: SlotDirection): Float = when (direction) {
+    SlotDirection.UP -> -y
+    SlotDirection.DOWN -> y
+    SlotDirection.LEFT -> -x
+    SlotDirection.RIGHT -> x
+    SlotDirection.CENTER -> 0f
+}
+
+private fun Offset.perpProjection(direction: SlotDirection): Float = when (direction) {
+    SlotDirection.UP, SlotDirection.DOWN -> abs(x)
+    SlotDirection.LEFT, SlotDirection.RIGHT -> abs(y)
+    SlotDirection.CENTER -> 0f
 }
 
 internal fun ComposeRect.toAndroidRect(): Rect =
@@ -431,6 +711,7 @@ private data class PreviewItem(
     val aim: SlotAim,
     val label: String,
     val icon: ImageVector,
+    val bitmap: ImageBitmap?,
 )
 
 @Composable
@@ -438,55 +719,82 @@ private fun DirectionalPreview(
     slot: GestureSlot,
     drag: SlotDrag,
     centerIcon: ImageVector,
+    centerBitmap: ImageBitmap?,
     appsByPackage: Map<String, LaunchableApp>,
     iconFor: (LaunchableApp) -> ImageVector,
+    hasIconOverride: (LaunchableApp) -> Boolean,
     modifier: Modifier,
 ) {
-    val items = SlotDirection.entries.filter { it != SlotDirection.CENTER }.flatMap { direction ->
-        slot.appsFor(direction).mapIndexed { index, pkg ->
+    val lockedDirection = drag.aim?.direction
+    val items = if (lockedDirection != null) {
+        slot.appsFor(lockedDirection).mapIndexed { index, pkg ->
             val app = appsByPackage[pkg]
-            PreviewItem(SlotAim(direction, index), app?.label ?: pkg, app?.let(iconFor) ?: PhosphorIcons.Regular.Folder)
+            PreviewItem(
+                SlotAim(lockedDirection, index),
+                app?.label ?: pkg,
+                app?.let(iconFor) ?: PhosphorIcons.Regular.Folder,
+                app?.takeUnless(hasIconOverride)?.icon,
+            )
+        }
+    } else {
+        emptyList()
+    }
+    val activeIndex = if (drag.aim != null) items.indexOfFirst { it.aim == drag.aim } else -1
+    val bloom = remember(drag.slotIndex, lockedDirection) { Animatable(0f) }
+    LaunchedEffect(drag.slotIndex, lockedDirection) {
+        if (lockedDirection != null) {
+            bloom.snapTo(0f)
+            bloom.animateTo(
+                1f,
+                spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
+            )
         }
     }
-    val activeIndex = items.indexOfFirst { it.aim == drag.aim }
+    val bloomProgress = bloom.value.coerceIn(0f, 1f)
     var origin by remember { mutableStateOf(Offset.Zero) }
     Layout(
         modifier = modifier.onGloballyPositioned { origin = it.positionInRoot() },
         content = {
             Box(
-                Modifier.size(38.dp).glassSurface(GlassShapes.Pill, GlassColors.GlassBase.copy(alpha = 0.94f)),
+                Modifier.size(44.dp).glassSurface(GlassShapes.Pill, GlassColors.GlassBase.copy(alpha = 0.94f)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(centerIcon, null, tint = GlassColors.TextPrimary, modifier = Modifier.size(26.dp))
+                LauncherAppIcon(centerBitmap, centerIcon, Modifier.size(30.dp))
             }
             items.forEachIndexed { index, item ->
                 val active = index == activeIndex
+                val itemScale = (0.68f + 0.32f * bloomProgress) * (if (active) 1.15f else 1f)
                 Box(
-                    Modifier.size(34.dp)
-                        .then(if (active) Modifier.luminousGlow().graphicsLayer {
-                            scaleX = 1.12f
-                            scaleY = 1.12f
-                        } else Modifier)
+                    Modifier.size(48.dp)
+                        .graphicsLayer {
+                            alpha = bloomProgress
+                            scaleX = itemScale
+                            scaleY = itemScale
+                        }
+                        .then(if (active) Modifier.luminousGlow() else Modifier)
                         .glassSurface(GlassShapes.Pill, GlassColors.GlassBase.copy(alpha = 0.93f))
                         .then(if (active) Modifier.tintedGlass(GlassShapes.Pill, GlassColors.Accent) else Modifier),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        item.icon, item.label,
+                    LauncherAppIcon(
+                        item.bitmap,
+                        item.icon,
+                        modifier = Modifier.size(if (item.bitmap == null) 26.dp else 36.dp),
+                        label = item.label,
                         tint = if (active) GlassColors.Accent else GlassColors.TextPrimary,
-                        modifier = Modifier.size(19.dp),
                     )
                 }
             }
             if (activeIndex >= 0) {
                 Text(
                     items[activeIndex].label,
-                    modifier = Modifier.widthIn(max = 160.dp)
+                    modifier = Modifier.widthIn(max = 170.dp)
+                        .graphicsLayer { alpha = bloomProgress }
                         .glassSurface(GlassShapes.Pill, GlassColors.GlassBase.copy(alpha = 0.96f))
                         .tintedGlass(GlassShapes.Pill, GlassColors.Accent)
-                        .padding(horizontal = 9.dp, vertical = 3.dp),
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
                     color = GlassColors.TextPrimary,
-                    fontSize = 11.sp,
+                    fontSize = 12.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -495,24 +803,24 @@ private fun DirectionalPreview(
     ) { measurables, constraints ->
         val width = constraints.maxWidth
         val height = constraints.maxHeight
-        val padding = 8.dp.roundToPx().coerceAtMost(minOf(width, height) / 2)
+        val padding = 10.dp.roundToPx().coerceAtMost(minOf(width, height) / 2)
         val placeables = measurables.map {
             it.measure(Constraints(maxWidth = width - 2 * padding, maxHeight = height - 2 * padding))
         }
         val anchor = drag.centerInRoot - origin
-        val radius = 20.dp.toPx()
+        val radius = 27.dp.toPx()
         val edgeX = (padding + radius).coerceAtMost(width / 2f)
         val edgeY = (padding + radius).coerceAtMost(height / 2f)
         val safeCenters = ComposeRect(edgeX, edgeY, width - edgeX, height - edgeY)
-        val pitch = 40.dp.toPx()
-        val clearance = 38.dp.toPx()
+        val pitch = 68.dp.toPx()
+        val clearance = 56.dp.toPx()
         val centers = mutableListOf(anchor)
-        // Keep a chain in its direction and use adjacent lanes when an edge cuts its first lane short.
-        SlotDirection.entries.filter { it != SlotDirection.CENTER }.forEach { direction ->
-            val step = when (direction) {
+        if (lockedDirection != null && items.isNotEmpty()) {
+            // Render only the locked direction's chain, using adjacent lanes if an edge cuts it short.
+            val step = when (lockedDirection) {
                 SlotDirection.LEFT -> Offset(-pitch, 0f)
                 SlotDirection.RIGHT -> Offset(pitch, 0f)
-                SlotDirection.UP -> Offset(0f, -54.dp.toPx())
+                SlotDirection.UP -> Offset(0f, -pitch)
                 SlotDirection.DOWN -> Offset(0f, pitch)
                 SlotDirection.CENTER -> Offset.Zero
             }
@@ -528,7 +836,7 @@ private fun DirectionalPreview(
                 }
             }.iterator()
 
-            repeat(slot.appsFor(direction).size) {
+            repeat(items.size) {
                 var point = anchor + step * (it + 1).toFloat()
                 while (candidates.hasNext()) {
                     val candidate = candidates.next()
@@ -545,7 +853,8 @@ private fun DirectionalPreview(
         }
 
         layout(width, height) {
-            centers.forEachIndexed { index, point ->
+            centers.forEachIndexed { index, targetPoint ->
+                val point = if (index == 0) targetPoint else lerp(anchor, targetPoint, bloomProgress)
                 val pill = placeables[index]
                 pill.place(
                     (point.x - pill.width / 2f).roundToInt().coerceIn(padding, width - padding - pill.width),
@@ -555,11 +864,23 @@ private fun DirectionalPreview(
             }
             if (activeIndex >= 0) {
                 val label = placeables.last()
-                val point = centers[activeIndex + 1]
+                val point = lerp(anchor, centers[activeIndex + 1], bloomProgress)
+                val verticalChain = lockedDirection == SlotDirection.UP || lockedDirection == SlotDirection.DOWN
+                val labelX = if (verticalChain) {
+                    val gap = 12.dp.toPx()
+                    if (point.x < width / 2f) point.x + radius + gap
+                    else point.x - radius - gap - label.width
+                } else {
+                    point.x - label.width / 2f
+                }
+                val labelY = if (verticalChain) {
+                    point.y - label.height / 2f
+                } else {
+                    point.y - radius - label.height - 8.dp.toPx()
+                }
                 label.place(
-                    (point.x - label.width / 2f).roundToInt().coerceIn(padding, width - padding - label.width),
-                    (point.y - radius - label.height - 4.dp.toPx()).roundToInt()
-                        .coerceIn(padding, height - padding - label.height),
+                    labelX.roundToInt().coerceIn(padding, width - padding - label.width),
+                    labelY.roundToInt().coerceIn(padding, height - padding - label.height),
                     zIndex = 2f,
                 )
             }
@@ -591,16 +912,3 @@ private fun HomeSearchPill(onOpenSearch: () -> Unit, modifier: Modifier = Modifi
         )
     }
 }
-
-internal fun Modifier.onLauncherSwipe(up: Boolean, onSwipe: () -> Unit): Modifier =
-    pointerInput(up) {
-        val threshold = 40.dp.toPx()
-        var displacement = 0f
-        detectVerticalDragGestures(
-            onDragStart = { displacement = 0f },
-            onDragEnd = {
-                if ((if (up) -displacement else displacement) >= threshold) onSwipe()
-            },
-            onVerticalDrag = { _, amount -> displacement += amount },
-        )
-    }

@@ -79,23 +79,19 @@ class GestureSlotsStore(context: Context) {
     }
 
     fun seedIfEmpty(initialPackages: List<String>, installedApps: List<LaunchableApp>) {
-        if (prefs.contains(KEY_SLOTS) || _slots.value.any { !it.isEmpty }) return
-        val count = _gridPreset.value.slotCount
-        val candidates = if (initialPackages.isNotEmpty()) {
-            initialPackages
-        } else {
-            installedApps.distinctBy { it.packageName }.map { it.packageName }
-        }.take(count)
-
-        val seeded = (0 until MAX_SLOTS).map { i ->
-            val pkg = candidates.getOrNull(i)
-            if (pkg != null) {
-                GestureSlot(index = i, chains = mapOf(SlotDirection.CENTER to listOf(pkg)))
+        // One-time cleanup of previously auto-seeded default single-tap apps while keeping
+        // any gesture folders (directional chains or custom folder icons) the user configured.
+        if (prefs.getBoolean(KEY_CLEARED_AUTO_SEED, false)) return
+        prefs.edit().putBoolean(KEY_CLEARED_AUTO_SEED, true).apply()
+        val current = _slots.value
+        val cleaned = current.map { slot ->
+            if (slot.iconId == null && !slot.hasDirectionalApps() && slot.centerPackage != null) {
+                GestureSlot(index = slot.index)
             } else {
-                GestureSlot(index = i)
+                slot
             }
         }
-        saveSlots(seeded)
+        if (cleaned != current) saveSlots(cleaned)
     }
 
     /**
@@ -187,6 +183,7 @@ class GestureSlotsStore(context: Context) {
         private const val PREFS_NAME = "glasscast_gesture_slots"
         private const val KEY_GRID = "grid_preset"
         private const val KEY_SLOTS = "slots_json"
+        private const val KEY_CLEARED_AUTO_SEED = "cleared_auto_seed_v1"
         const val MAX_SLOTS = 10
 
         internal fun serializeSlots(slots: List<GestureSlot>): String {

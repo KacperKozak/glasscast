@@ -29,7 +29,7 @@ class LauncherActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        updateWallpaperBlur(overlayOpen = false)
+        updateWallpaperBlur(progress = 0f)
         val app = GlassCastApp.instance
 
         setContent {
@@ -49,7 +49,8 @@ class LauncherActivity : ComponentActivity() {
                     onLaunchApp = { launchable, bounds ->
                         app.appRepository.launch(launchable, window.decorView, bounds)
                     },
-                    onOverlayChanged = ::updateWallpaperBlur,
+                    onBlurProgressChanged = ::updateWallpaperBlur,
+                    onExpandNotifications = ::expandNotificationsPanel,
                     isImeEnabled = { isGlassCastImeEnabled() },
                     onOpenImeSettings = {
                         startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
@@ -119,21 +120,38 @@ class LauncherActivity : ComponentActivity() {
         }
     }
 
-    private fun updateWallpaperBlur(overlayOpen: Boolean) {
+    private fun updateWallpaperBlur(progress: Float) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
 
-        val radiusPx = if (overlayOpen) 72 else 24
+        val radiusPx = (progress.coerceIn(0f, 1f) * 72f).toInt()
         val params = window.attributes
-        if (params.blurBehindRadius == radiusPx) return
+        if (params.blurBehindRadius == radiusPx && (radiusPx > 0) == ((params.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND) != 0)) {
+            return
+        }
 
-        window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-        window.setBackgroundBlurRadius(radiusPx)
-        params.blurBehindRadius = radiusPx
+        if (radiusPx == 0) {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+            window.setBackgroundBlurRadius(0)
+            params.blurBehindRadius = 0
+        } else {
+            window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+            window.setBackgroundBlurRadius(radiusPx)
+            params.blurBehindRadius = radiusPx
+        }
         window.attributes = params
     }
 
     private fun isGlassCastImeEnabled(): Boolean {
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
         return imm.enabledInputMethodList.any { it.packageName == packageName }
+    }
+
+    @Suppress("WrongConstant", "PrivateApi")
+    private fun expandNotificationsPanel() {
+        runCatching {
+            val service = getSystemService("statusbar") ?: return
+            val statusBarManager = Class.forName("android.app.StatusBarManager")
+            statusBarManager.getMethod("expandNotificationsPanel").invoke(service)
+        }
     }
 }
