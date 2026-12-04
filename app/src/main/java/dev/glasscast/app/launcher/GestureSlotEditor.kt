@@ -3,6 +3,8 @@ package dev.glasscast.app.launcher
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -79,6 +81,7 @@ import dev.glasscast.app.ui.theme.GlassIconButton
 import dev.glasscast.app.ui.theme.GlassShapes
 import dev.glasscast.app.ui.theme.glassSurface
 import dev.glasscast.app.ui.theme.tintedGlass
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private data class DragPayload(
@@ -121,7 +124,25 @@ internal fun GestureSlotEditor(
         val tray = if (pendingApp == null) apps else listOf(pendingApp) + apps.filter {
             it.packageName != pendingApp.packageName
         }
-        tray.filter { it.label.contains(q, ignoreCase = true) || it.packageName.contains(q, ignoreCase = true) }
+        if (q.isEmpty()) {
+            tray
+        } else {
+            tray
+                .filter { it.label.contains(q, ignoreCase = true) || it.packageName.contains(q, ignoreCase = true) }
+                .sortedWith(
+                    compareBy<LaunchableApp>(
+                        {
+                            when {
+                                it.label.equals(q, ignoreCase = true) -> 0
+                                it.label.startsWith(q, ignoreCase = true) -> 1
+                                it.label.contains(q, ignoreCase = true) -> 2
+                                else -> 3
+                            }
+                        },
+                        { it.label.lowercase() },
+                    ),
+                )
+        }
     }
 
     val filteredIcons = remember(searchQuery, pickingIcon) {
@@ -586,17 +607,32 @@ private fun DraggableTrayAppTile(
     onDragEnd: () -> Unit,
     onDragCancel: () -> Unit,
 ) {
+    val haptic = LocalHapticFeedback.current
     Column(
         modifier = Modifier
             .width(66.dp)
             .glassSurface(GlassShapes.Tile, GlassColors.Card)
             .clickable(onClick = onTap)
-            .dragInRoot(app.packageName, onDragStart, onDragMove, onDragEnd, onDragCancel)
+            .dragFromTrayInRoot(
+                packageName = app.packageName,
+                onStart = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onDragStart(it)
+                },
+                onMove = onDragMove,
+                onEnd = onDragEnd,
+                onCancel = onDragCancel,
+            )
             .padding(horizontal = 6.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Icon(icon, app.label, tint = GlassColors.TextPrimary, modifier = Modifier.size(20.dp))
+        LauncherAppIcon(
+            bitmap = app.icon,
+            fallback = icon,
+            modifier = Modifier.size(24.dp),
+            label = app.label,
+        )
         Text(
             text = app.label,
             color = GlassColors.TextMuted,
@@ -606,6 +642,83 @@ private fun DraggableTrayAppTile(
             textAlign = TextAlign.Center,
         )
     }
+}
+
+/**
+ * Lets horizontal swipes pass through to the parent [LazyRow] for smooth scrolling,
+ * while dragging upward (toward the wireframe) or holding briefly (~220ms) starts drag-and-drop.
+ */
+@Composable
+private fun Modifier.dragFromTrayInRoot(
+    packageName: String,
+    onStart: (Offset) -> Unit,
+    onMove: (Offset) -> Unit,
+    onEnd: () -> Unit,
+    onCancel: () -> Unit,
+): Modifier {
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    val start by rememberUpdatedState(onStart)
+    val move by rememberUpdatedState(onMove)
+    val end by rememberUpdatedState(onEnd)
+    val cancel by rememberUpdatedState(onCancel)
+
+    return onGloballyPositioned { origin = it.positionInRoot() }
+        .pointerInput(packageName) {
+            val holdMs = 220L
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val slop = viewConfiguration.touchSlop
+                var dragging = false
+                var remaining = holdMs
+                try {
+                    while (true) {
+                        val event = if (!dragging) {
+                            withTimeoutOrNull(remaining) { awaitPointerEvent() }
+                        } else {
+                            awaitPointerEvent()
+                        }
+                        if (event == null) {
+                            // Held in place: start dragging from current tile position.
+                            dragging = true
+                            start(origin + down.position)
+                            continue
+                        }
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (change.isConsumed || event.changes.any { it.id != down.id && it.pressed }) {
+                            if (dragging) cancel()
+                            break
+                        }
+                        if (!change.pressed) {
+                            if (dragging) {
+                                dragging = false
+                                change.consume()
+                                end()
+                            }
+                            break
+                        }
+                        if (!dragging) {
+                            val delta = change.position - down.position
+                            remaining = (holdMs - (change.uptimeMillis - down.uptimeMillis)).coerceAtLeast(1L)
+                            if (abs(delta.x) > slop && abs(delta.x) >= abs(delta.y)) {
+                                // Horizontal gesture: yield cleanly to LazyRow scrolling.
+                                break
+                            }
+                            if (delta.y < -slop && abs(delta.y) > abs(delta.x)) {
+                                // Dragging upward toward the wireframe: claim and start drag-and-drop.
+                                dragging = true
+                                change.consume()
+                                start(origin + change.position)
+                            }
+                        } else {
+                            change.consume()
+                            move(origin + change.position)
+                        }
+                    }
+                } finally {
+                    if (dragging) cancel()
+                }
+            }
+        }
 }
 
 @Composable
