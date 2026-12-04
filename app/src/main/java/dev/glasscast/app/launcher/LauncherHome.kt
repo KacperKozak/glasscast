@@ -10,6 +10,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -45,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect as ComposeRect
@@ -63,6 +65,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -75,7 +78,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import com.adamglin.PhosphorIcons
 import com.adamglin.phosphoricons.Regular
@@ -96,6 +101,7 @@ import dev.glasscast.app.ui.theme.glassSurface
 import dev.glasscast.app.ui.theme.tintedGlass
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
@@ -103,6 +109,8 @@ import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -126,6 +134,7 @@ internal fun LauncherHome(
     modifier: Modifier = Modifier,
 ) {
     var drag by remember(gridPreset) { mutableStateOf<SlotDrag?>(null) }
+    var rootSize by remember { mutableStateOf(IntSize.Zero) }
     val clusterAlpha by animateFloatAsState(
         targetValue = if (drag == null) 1f else 0.14f,
         animationSpec = tween(durationMillis = 120),
@@ -139,6 +148,7 @@ internal fun LauncherHome(
     Box(
         modifier
             .fillMaxSize()
+            .onSizeChanged { rootSize = it }
             // Gentle vignette: lets the blurred wallpaper breathe in the middle.
             .background(
                 Brush.verticalGradient(
@@ -174,6 +184,7 @@ internal fun LauncherHome(
         ) {
             GestureSlotsCluster(
                 gridPreset, slots, appsByPackage, iconFor, slotIconFor,
+                rootSize,
                 onLaunch, onEditSlot, onReportSlotBounds,
                 onDrag = { drag = it },
                 modifier = Modifier.graphicsLayer { alpha = clusterAlpha },
@@ -226,111 +237,427 @@ private fun HomeClock(modifier: Modifier = Modifier) {
     }
 }
 
-private enum class CalendarMode { COMPACT_DAY, ONE_WEEK, THREE_WEEKS }
+private enum class CalendarDragAxis { HORIZONTAL_WEEK, VERTICAL_MONTH, HORIZONTAL_PAGE }
 
 @Composable
 private fun HomeCalendar(today: LocalDate, locale: Locale) {
-    var mode by remember { mutableStateOf(CalendarMode.ONE_WEEK) }
     val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    // 0f = minimal (active day only on left), 1f = full 1-week strip
+    val weekProgress = remember { Animatable(1f).apply { updateBounds(0f, 1f) } }
+    // 0f = collapsed (minimal or 1-week), 1f = full month grid
+    val monthProgress = remember { Animatable(0f).apply { updateBounds(0f, 1f) } }
+    // Horizontal page slide offset in px while browsing months in full-month view
+    val monthPageOffset = remember { Animatable(0f) }
+    var monthOffset by remember { mutableStateOf(0) }
+    var calendarMotion by remember { mutableStateOf<Job?>(null) }
+
+    val displayedMonth = remember(today, monthOffset) {
+        YearMonth.from(today).plusMonths(monthOffset.toLong())
+    }
+    val monthWeeks = remember(displayedMonth) {
+        val firstDay = displayedMonth.atDay(1)
+        val lastDay = displayedMonth.atEndOfMonth()
+        val startMonday = firstDay.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        val endSunday = lastDay.with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY))
+        buildList {
+            var cur = startMonday
+            while (!cur.isAfter(endSunday)) {
+                add(cur)
+                cur = cur.plusWeeks(1)
+            }
+        }
+    }
+
+    fun settleWeek(expanded: Boolean, velocity: Float = 0f) {
+        calendarMotion?.cancel()
+        calendarMotion = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            weekProgress.animateTo(
+                targetValue = if (expanded) 1f else 0f,
+                animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow),
+                initialVelocity = velocity,
+            )
+        }
+    }
+
+    fun settleMonth(open: Boolean, velocity: Float = 0f) {
+        calendarMotion?.cancel()
+        calendarMotion = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            monthProgress.animateTo(
+                targetValue = if (open) 1f else 0f,
+                animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow),
+                initialVelocity = velocity,
+            )
+            if (!open) monthOffset = 0
+        }
+    }
+
+    fun settleMonthPage(deltaMonths: Int, widthPx: Float, velocityX: Float = 0f) {
+        calendarMotion?.cancel()
+        calendarMotion = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            if (deltaMonths == 0) {
+                monthPageOffset.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMedium),
+                    initialVelocity = velocityX,
+                )
+            } else {
+                val exitTarget = if (deltaMonths > 0) -widthPx * 0.45f else widthPx * 0.45f
+                monthPageOffset.animateTo(
+                    targetValue = exitTarget,
+                    animationSpec = tween(durationMillis = 90),
+                )
+                monthOffset += deltaMonths
+                monthPageOffset.snapTo(-exitTarget)
+                monthPageOffset.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMedium),
+                )
+            }
+        }
+    }
+
+    val mp = monthProgress.value
+    val wp = weekProgress.value
+    val headerLabel = remember(displayedMonth, today, locale, mp) {
+        val target = if (mp > 0.25f) displayedMonth else YearMonth.from(today)
+        val monthName = target.month.getDisplayName(TextStyle.FULL_STANDALONE, locale)
+        if (target.year != today.year) "$monthName ${target.year}" else monthName
+    }
+
     Column(
         Modifier.fillMaxWidth()
             .pointerInput(haptic) {
-                val swipeDistance = 32.dp.toPx()
+                val weekRangePx = 170.dp.toPx()
+                val monthRangePx = 190.dp.toPx()
+                val pageThresholdPx = 72.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown()
-                    val startMode = mode
-                    var nextMode: CalendarMode? = null
-                    var horizontal = false
-                    var sign = 0f
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (change.isConsumed || event.changes.any { it.id != down.id && it.pressed }) break
+                    val tracker = VelocityTracker()
+                    tracker.addPointerInputChange(down)
+                    var axis: CalendarDragAxis? = null
+                    var lastX = down.position.x
+                    var lastY = down.position.y
+                    var lastSampleTime = down.uptimeMillis
+                    var lastMotionTime = down.uptimeMillis
+                    var lastVelX = 0f
+                    var lastVelY = 0f
+                    var curWeek = weekProgress.value
+                    var curMonth = monthProgress.value
+                    var curPageX = monthPageOffset.value
+                    var released = false
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (change.isConsumed || event.changes.any { it.id != down.id && it.pressed }) break
 
-                        val delta = change.position - down.position
-                        if (nextMode == null && change.pressed) {
-                            if (maxOf(abs(delta.x), abs(delta.y)) <= viewConfiguration.touchSlop) continue
-                            horizontal = abs(delta.x) > abs(delta.y)
-                            sign = if ((if (horizontal) delta.x else delta.y) > 0f) 1f else -1f
-                            nextMode = when {
-                                horizontal && startMode == CalendarMode.COMPACT_DAY -> CalendarMode.ONE_WEEK
-                                horizontal && startMode == CalendarMode.ONE_WEEK -> CalendarMode.COMPACT_DAY
-                                !horizontal && sign > 0f && startMode == CalendarMode.ONE_WEEK -> CalendarMode.THREE_WEEKS
-                                !horizontal && sign < 0f && startMode == CalendarMode.THREE_WEEKS -> CalendarMode.ONE_WEEK
-                                else -> null
-                            } ?: break
-                        }
-                        if (nextMode != null) {
+                            if (!change.pressed) {
+                                if (axis != null) {
+                                    change.consume()
+                                    released = true
+                                    val vel = if (change.uptimeMillis - lastMotionTime <= 40L) {
+                                        tracker.calculateVelocity()
+                                    } else {
+                                        androidx.compose.ui.unit.Velocity.Zero
+                                    }
+                                    val vx = if (vel.x * lastVelX > 0f) vel.x else lastVelX
+                                    val vy = if (vel.y * lastVelY > 0f) vel.y else lastVelY
+                                    when (axis) {
+                                        CalendarDragAxis.HORIZONTAL_WEEK -> {
+                                            val open = when {
+                                                vx < -300f -> false
+                                                vx > 300f -> true
+                                                else -> curWeek >= 0.5f
+                                            }
+                                            if ((open && curWeek < 0.99f) || (!open && curWeek > 0.01f)) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                            settleWeek(open, (vx / weekRangePx).coerceIn(-4f, 4f))
+                                        }
+                                        CalendarDragAxis.VERTICAL_MONTH -> {
+                                            val open = when {
+                                                vy < -300f -> false
+                                                vy > 300f -> true
+                                                else -> curMonth >= 0.42f
+                                            }
+                                            if ((open && curMonth < 0.99f) || (!open && curMonth > 0.01f)) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                            settleMonth(open, (vy / monthRangePx).coerceIn(-4f, 4f))
+                                        }
+                                        CalendarDragAxis.HORIZONTAL_PAGE -> {
+                                            val delta = when {
+                                                vx < -450f || curPageX < -pageThresholdPx -> 1
+                                                vx > 450f || curPageX > pageThresholdPx -> -1
+                                                else -> 0
+                                            }
+                                            if (delta != 0) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                            settleMonthPage(delta, size.width.toFloat().coerceAtLeast(1f), vx)
+                                        }
+                                    }
+                                }
+                                break
+                            }
+
+                            val moveX = change.position.x - change.previousPosition.x
+                            val moveY = change.position.y - change.previousPosition.y
+                            val dt = (change.uptimeMillis - lastSampleTime).coerceAtLeast(8L)
+                            if (abs(moveX) >= 1f || abs(moveY) >= 1f) {
+                                if (axis == CalendarDragAxis.VERTICAL_MONTH && moveY * lastVelY < 0f) {
+                                    tracker.resetTracking()
+                                    tracker.addPosition(lastSampleTime, change.previousPosition)
+                                } else if ((axis == CalendarDragAxis.HORIZONTAL_WEEK || axis == CalendarDragAxis.HORIZONTAL_PAGE) &&
+                                    moveX * lastVelX < 0f
+                                ) {
+                                    tracker.resetTracking()
+                                    tracker.addPosition(lastSampleTime, change.previousPosition)
+                                }
+                                lastVelX = moveX * 1000f / dt
+                                lastVelY = moveY * 1000f / dt
+                                lastMotionTime = change.uptimeMillis
+                            }
+                            tracker.addPointerInputChange(change)
+                            lastSampleTime = change.uptimeMillis
+
+                            if (axis == null) {
+                                val delta = change.position - down.position
+                                if (maxOf(abs(delta.x), abs(delta.y)) <= viewConfiguration.touchSlop) continue
+                                val horizontal = abs(delta.x) > abs(delta.y)
+                                val monthOpen = monthProgress.value >= 0.5f
+                                axis = when {
+                                    horizontal && monthOpen -> CalendarDragAxis.HORIZONTAL_PAGE
+                                    horizontal -> CalendarDragAxis.HORIZONTAL_WEEK
+                                    !horizontal && delta.y > 0f && !monthOpen -> CalendarDragAxis.VERTICAL_MONTH
+                                    !horizontal && delta.y < 0f && monthOpen -> CalendarDragAxis.VERTICAL_MONTH
+                                    else -> null
+                                } ?: break
+                                calendarMotion?.cancel()
+                                curWeek = weekProgress.value
+                                curMonth = monthProgress.value
+                                curPageX = monthPageOffset.value
+                                lastX = change.position.x
+                                lastY = change.position.y
+                            }
+
                             change.consume()
-                            if (!change.pressed && (if (horizontal) delta.x else delta.y) * sign >= swipeDistance) {
-                                mode = nextMode
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            when (axis) {
+                                CalendarDragAxis.HORIZONTAL_WEEK -> {
+                                    curWeek = (curWeek + (change.position.x - lastX) / weekRangePx).coerceIn(0f, 1f)
+                                    lastX = change.position.x
+                                    val next = curWeek
+                                    calendarMotion = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                        weekProgress.snapTo(next)
+                                    }
+                                }
+                                CalendarDragAxis.VERTICAL_MONTH -> {
+                                    curMonth = (curMonth + (change.position.y - lastY) / monthRangePx).coerceIn(0f, 1f)
+                                    lastY = change.position.y
+                                    val next = curMonth
+                                    calendarMotion = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                        monthProgress.snapTo(next)
+                                    }
+                                }
+                                CalendarDragAxis.HORIZONTAL_PAGE -> {
+                                    curPageX = (curPageX + (change.position.x - lastX))
+                                        .coerceIn(-size.width * 0.5f, size.width * 0.5f)
+                                    lastX = change.position.x
+                                    val next = curPageX
+                                    calendarMotion = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                        monthPageOffset.snapTo(next)
+                                    }
+                                }
                             }
                         }
-                        if (!change.pressed) break
+                    } finally {
+                        if (axis != null && !released) {
+                            when (axis) {
+                                CalendarDragAxis.HORIZONTAL_WEEK -> settleWeek(curWeek >= 0.5f)
+                                CalendarDragAxis.VERTICAL_MONTH -> settleMonth(curMonth >= 0.5f)
+                                CalendarDragAxis.HORIZONTAL_PAGE -> settleMonthPage(0, size.width.toFloat().coerceAtLeast(1f))
+                            }
+                        }
                     }
                 }
-            }
-            .animateContentSize(spring()),
+            },
     ) {
-        if (mode == CalendarMode.COMPACT_DAY) {
-            GlassPill(
-                modifier = Modifier.padding(start = 6.dp),
-                contentPadding = PaddingValues(horizontal = 15.dp, vertical = 6.dp),
-            ) {
-                Text(
-                    "${today.dayOfWeek.getDisplayName(TextStyle.SHORT, locale).uppercase(locale)} · ${today.dayOfMonth}",
-                    color = GlassColors.TextPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
+        GlassSectionLabel(
+            text = headerLabel,
+            modifier = Modifier
+                .padding(start = 6.dp)
+                .then(
+                    if (monthOffset != 0) Modifier.clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        monthOffset = 0
+                    } else Modifier,
+                ),
+            color = GlassColors.TextPrimary.copy(alpha = 0.62f),
+        )
+        Spacer(Modifier.height(10.dp))
+
+        val collapsedHeight = 64.dp
+        val fullMonthHeight = 24.dp + 44.dp * monthWeeks.size
+        val containerHeight = lerp(collapsedHeight, fullMonthHeight, mp)
+
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(containerHeight)
+                .clipToBounds(),
+        ) {
+            if (mp < 0.85f) {
+                val effectiveWeek = maxOf(wp, mp)
+                val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+                CollapsedWeekStrip(
+                    monday = monday,
+                    today = today,
+                    locale = locale,
+                    weekExpansion = effectiveWeek,
+                    modifier = Modifier.graphicsLayer {
+                        alpha = (1f - mp * 1.4f).coerceIn(0f, 1f)
+                    },
                 )
             }
-        } else {
-            GlassSectionLabel(
-                text = today.month.getDisplayName(TextStyle.FULL_STANDALONE, locale),
-                modifier = Modifier.padding(start = 6.dp),
-                color = GlassColors.TextPrimary.copy(alpha = 0.62f),
-            )
-            Spacer(Modifier.height(10.dp))
-            val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-            repeat(if (mode == CalendarMode.THREE_WEEKS) 3 else 1) { week ->
-                WeekStrip(monday.plusWeeks(week.toLong()), today, locale)
+            if (mp > 0.05f) {
+                val monthAlpha = ((mp - 0.10f) / 0.90f).coerceIn(0f, 1f)
+                FullMonthGrid(
+                    month = displayedMonth,
+                    weeks = monthWeeks,
+                    today = today,
+                    locale = locale,
+                    modifier = Modifier.graphicsLayer {
+                        alpha = monthAlpha
+                        translationX = monthPageOffset.value
+                        translationY = (1f - mp) * -10.dp.toPx()
+                    },
+                )
+            }
+        }
+    }
+}
+
+private fun Modifier.todayDayBadge(): Modifier = this
+    .background(GlassColors.Accent.copy(alpha = 0.09f), GlassShapes.Pill)
+    .border(1.dp, Color.White.copy(alpha = 0.22f), GlassShapes.Pill)
+
+@Composable
+private fun CollapsedWeekStrip(
+    monday: LocalDate,
+    today: LocalDate,
+    locale: Locale,
+    weekExpansion: Float,
+    modifier: Modifier = Modifier,
+) {
+    val todayIndex = (today.dayOfWeek.value - 1).coerceIn(0, 6)
+    BoxWithConstraints(modifier.fillMaxWidth().height(64.dp)) {
+        val cellWidthPx = with(androidx.compose.ui.platform.LocalDensity.current) { (maxWidth / 7f).toPx() }
+        Row(Modifier.fillMaxWidth()) {
+            repeat(7) { index ->
+                val date = monday.plusDays(index.toLong())
+                val isToday = date == today
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(64.dp)
+                        .graphicsLayer {
+                            if (isToday) {
+                                // Slide active day smoothly to the left edge when collapsing to minimal mode.
+                                translationX = -todayIndex * cellWidthPx * (1f - weekExpansion)
+                            } else {
+                                alpha = weekExpansion
+                                val s = 0.82f + 0.18f * weekExpansion
+                                scaleX = s
+                                scaleY = s
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        Modifier
+                            .width(40.dp)
+                            .then(if (isToday) Modifier.todayDayBadge() else Modifier)
+                            .padding(vertical = 9.dp)
+                            .clearAndSetSemantics {
+                                contentDescription = date.format(DateTimeFormatter.ofPattern("EEEE, MMMM d", locale))
+                                selected = isToday
+                            },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            date.dayOfWeek.getDisplayName(TextStyle.NARROW_STANDALONE, locale),
+                            color = if (isToday) GlassColors.TextPrimary.copy(alpha = 0.82f)
+                                else GlassColors.TextPrimary.copy(alpha = 0.52f),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            date.dayOfMonth.toString(),
+                            color = if (isToday) GlassColors.TextPrimary
+                                else GlassColors.TextPrimary.copy(alpha = 0.78f),
+                            fontSize = 15.sp,
+                            fontWeight = if (isToday) FontWeight.SemiBold else FontWeight.Light,
+                        )
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun WeekStrip(monday: LocalDate, today: LocalDate, locale: Locale) {
-    Row(Modifier.fillMaxWidth()) {
-        repeat(7) { index ->
-            val date = monday.plusDays(index.toLong())
-            val isToday = date == today
-            Box(Modifier.weight(1f).height(64.dp), contentAlignment = Alignment.Center) {
-                Column(
-                    Modifier
-                        .width(40.dp)
-                        .then(if (isToday) Modifier.luminousGlow().tintedGlass(GlassShapes.Pill, GlassColors.Accent) else Modifier)
-                        .padding(vertical = 9.dp)
-                        .clearAndSetSemantics {
-                            contentDescription = date.format(DateTimeFormatter.ofPattern("EEEE, MMMM d", locale))
-                            selected = isToday
-                        },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
+private fun FullMonthGrid(
+    month: YearMonth,
+    weeks: List<LocalDate>,
+    today: LocalDate,
+    locale: Locale,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().height(24.dp), verticalAlignment = Alignment.CenterVertically) {
+            repeat(7) { index ->
+                val dow = DayOfWeek.of(index + 1)
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                     Text(
-                        date.dayOfWeek.getDisplayName(TextStyle.NARROW_STANDALONE, locale),
-                        color = if (isToday) GlassColors.Accent else GlassColors.TextPrimary.copy(alpha = 0.55f),
+                        dow.getDisplayName(TextStyle.NARROW_STANDALONE, locale),
+                        color = GlassColors.TextPrimary.copy(alpha = 0.45f),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
                     )
-                    Text(
-                        date.dayOfMonth.toString(),
-                        color = if (isToday) GlassColors.TextPrimary else GlassColors.TextPrimary.copy(alpha = 0.78f),
-                        fontSize = 15.sp,
-                        fontWeight = if (isToday) FontWeight.SemiBold else FontWeight.Light,
-                    )
+                }
+            }
+        }
+        weeks.forEach { monday ->
+            Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+                repeat(7) { index ->
+                    val date = monday.plusDays(index.toLong())
+                    val isToday = date == today
+                    val inMonth = YearMonth.from(date) == month
+                    Box(Modifier.weight(1f).height(44.dp), contentAlignment = Alignment.Center) {
+                        Box(
+                            Modifier
+                                .size(34.dp)
+                                .then(if (isToday) Modifier.todayDayBadge() else Modifier)
+                                .clearAndSetSemantics {
+                                    contentDescription = date.format(DateTimeFormatter.ofPattern("EEEE, MMMM d", locale))
+                                    selected = isToday
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                date.dayOfMonth.toString(),
+                                color = when {
+                                    isToday -> GlassColors.TextPrimary
+                                    inMonth -> GlassColors.TextPrimary.copy(alpha = 0.82f)
+                                    else -> GlassColors.TextPrimary.copy(alpha = 0.26f)
+                                },
+                                fontSize = 14.sp,
+                                fontWeight = if (isToday) FontWeight.SemiBold else FontWeight.Light,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -360,6 +687,7 @@ private fun GestureSlotsCluster(
     appsByPackage: Map<String, LaunchableApp>,
     iconFor: (LaunchableApp) -> ImageVector,
     slotIconFor: (GestureSlot) -> ImageVector?,
+    rootSize: IntSize,
     onLaunch: (LaunchableApp, Rect?) -> Unit,
     onEditSlot: (Int) -> Unit,
     onReportSlotBounds: (Int, GestureSlot, Rect) -> Unit,
@@ -402,6 +730,7 @@ private fun GestureSlotsCluster(
                                 isFolder = isFolder,
                                 cellSize = cellSize,
                                 iconSize = iconSize,
+                                rootSize = rootSize,
                                 onDrag = onDrag,
                                 onLaunch = { pkg, bounds ->
                                     pkg?.let(appsByPackage::get)?.let { onLaunch(it, bounds) }
@@ -426,6 +755,7 @@ private fun GestureSlotTile(
     isFolder: Boolean,
     cellSize: Dp,
     iconSize: Dp,
+    rootSize: IntSize,
     onDrag: (SlotDrag?) -> Unit,
     onLaunch: (String?, Rect?) -> Unit,
     onEdit: () -> Unit,
@@ -442,6 +772,7 @@ private fun GestureSlotTile(
         label = "slotPull",
     )
     val launchPulse = remember { Animatable(0f) }
+    val currentRootSize by rememberUpdatedState(rootSize)
     val dragCallback by rememberUpdatedState(onDrag)
     val launchCallback by rememberUpdatedState(onLaunch)
     val editCallback by rememberUpdatedState(onEdit)
@@ -579,12 +910,42 @@ private fun GestureSlotTile(
                                             Offset(it.x, it.y).axisProjection(direction) > flickThreshold
                                         })
                                 val appsCount = slot.appsFor(direction).size
-                                val maxAlong = deepDragStart + maxOf(appsCount - 1, 0) * stepDistance + stepDistance * 1.1f
-                                val canceledByDistance = !fast && (alongAxis > maxAlong || perpAxis > maxSideCancelPx)
+                                val edgePad = 24.dp.toPx()
+                                val availablePx = when (direction) {
+                                    SlotDirection.UP -> (slotCenterInRoot.y - edgePad).coerceAtLeast(dragSlop)
+                                    SlotDirection.DOWN -> if (currentRootSize.height > 0) {
+                                        (currentRootSize.height - slotCenterInRoot.y - edgePad).coerceAtLeast(dragSlop)
+                                    } else {
+                                        deepDragStart + appsCount * stepDistance
+                                    }
+                                    SlotDirection.LEFT -> (slotCenterInRoot.x - edgePad).coerceAtLeast(dragSlop)
+                                    SlotDirection.RIGHT -> if (currentRootSize.width > 0) {
+                                        (currentRootSize.width - slotCenterInRoot.x - edgePad).coerceAtLeast(dragSlop)
+                                    } else {
+                                        deepDragStart + appsCount * stepDistance
+                                    }
+                                    SlotDirection.CENTER -> dragSlop
+                                }
+                                val edgeConstrained = appsCount > 1 &&
+                                    availablePx < deepDragStart + (appsCount - 1) * stepDistance
+                                val effStep = if (edgeConstrained) {
+                                    ((availablePx - dragSlop) / appsCount).coerceIn(22.dp.toPx(), stepDistance)
+                                } else {
+                                    stepDistance
+                                }
+                                val effDeepStart = if (edgeConstrained) {
+                                    (dragSlop + effStep).coerceAtMost(deepDragStart)
+                                } else {
+                                    deepDragStart
+                                }
+                                val maxAlong = effDeepStart + maxOf(appsCount - 1, 0) * effStep + effStep * 1.1f
+                                val canceledByDistance = !fast && (
+                                    (!edgeConstrained && alongAxis > maxAlong) || perpAxis > maxSideCancelPx
+                                )
                                 val step = when {
                                     canceledByDistance -> -1
-                                    fast || alongAxis <= deepDragStart -> 0
-                                    else -> (1 + ((alongAxis - deepDragStart) / stepDistance).toInt())
+                                    fast || alongAxis <= effDeepStart -> 0
+                                    else -> (1 + ((alongAxis - effDeepStart) / effStep).toInt())
                                         .coerceAtMost((appsCount - 1).coerceAtLeast(0))
                                 }
                                 SlotAim(direction, step)
@@ -865,18 +1226,21 @@ private fun DirectionalPreview(
             if (activeIndex >= 0) {
                 val label = placeables.last()
                 val point = lerp(anchor, centers[activeIndex + 1], bloomProgress)
-                val verticalChain = lockedDirection == SlotDirection.UP || lockedDirection == SlotDirection.DOWN
-                val labelX = if (verticalChain) {
+                val itemCenters = centers.drop(1)
+                val isSingleColumn = itemCenters.all { abs(it.x - itemCenters.first().x) < 12f }
+                val placeBeside = lockedDirection == SlotDirection.UP && isSingleColumn
+                val labelX = if (placeBeside) {
                     val gap = 12.dp.toPx()
                     if (point.x < width / 2f) point.x + radius + gap
                     else point.x - radius - gap - label.width
                 } else {
                     point.x - label.width / 2f
                 }
-                val labelY = if (verticalChain) {
+                val labelY = if (placeBeside) {
                     point.y - label.height / 2f
                 } else {
-                    point.y - radius - label.height - 8.dp.toPx()
+                    val highestItemY = itemCenters.minOf { lerp(anchor, it, bloomProgress).y }
+                    highestItemY - radius - label.height - 10.dp.toPx()
                 }
                 label.place(
                     labelX.roundToInt().coerceIn(padding, width - padding - label.width),

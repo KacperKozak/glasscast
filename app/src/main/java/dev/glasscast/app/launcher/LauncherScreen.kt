@@ -431,7 +431,8 @@ fun LauncherScreen(
             onOpenSearch = { settleSearch(open = true) },
             onOpenSettings = { settingsOpen = true },
             modifier = Modifier
-                // Keep recording the Home layer for Haze while fading its direct draw.
+                // Record the full edge-to-edge Home layer for Haze BEFORE scaling it down.
+                .hazeSource(homeHaze)
                 .graphicsLayer {
                     val progress = searchProgress.value
                     val notify = notifyProgress.value
@@ -440,7 +441,6 @@ fun LauncherScreen(
                     scaleY = scaleX
                     translationY = notify * 18.dp.toPx()
                 }
-                .hazeSource(homeHaze)
                 .then(
                     if (overlayOpen) Modifier.clearAndSetSemantics { hideFromAccessibility() }
                     else Modifier,
@@ -477,12 +477,9 @@ fun LauncherScreen(
                 onClose = { closeSearch() },
                 active = searchOpen && !modalOpen,
                 hazeState = homeHaze,
+                contentTranslationY = 44.dp * (1f - searchProgress.value),
                 modifier = Modifier
-                    .graphicsLayer {
-                        val progress = searchProgress.value
-                        alpha = progress
-                        translationY = (1f - progress) * 44.dp.toPx()
-                    }
+                    .graphicsLayer { alpha = searchProgress.value }
                     .hazeSource(searchHaze)
                     .then(
                         if (modalOpen) Modifier.clearAndSetSemantics { hideFromAccessibility() }

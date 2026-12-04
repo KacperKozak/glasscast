@@ -72,6 +72,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -122,6 +123,7 @@ internal fun SearchOverlay(
     onClose: () -> Unit,
     active: Boolean,
     hazeState: HazeState,
+    contentTranslationY: Dp = 0.dp,
     modifier: Modifier = Modifier,
 ) {
     val showHint = query.isEmpty() && results.isEmpty()
@@ -159,6 +161,7 @@ internal fun SearchOverlay(
     ) {
         Column(
             Modifier.fillMaxSize()
+                .graphicsLayer { translationY = contentTranslationY.toPx() }
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .imePadding()
