@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -31,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.adamglin.PhosphorIcons
 import com.adamglin.phosphoricons.Regular
+import com.adamglin.phosphoricons.regular.ArrowRight
 import com.adamglin.phosphoricons.regular.Check
 import com.adamglin.phosphoricons.regular.PaperPlaneRight
 import com.adamglin.phosphoricons.regular.PencilSimple
@@ -43,6 +45,7 @@ import dev.glasscast.app.ui.theme.glassSurface
 internal data class AiAction(
     val label: String,
     val systemPrompt: String,
+    val icon: ImageVector? = null,
 )
 
 internal data class AiDiffSession(
@@ -60,12 +63,14 @@ internal val AI_ACTIONS = listOf(
         systemPrompt = "Fix Polish diacritics, spelling, grammar, and mixed Polish/English phrasing while preserving the original meaning and language mix. Return only the corrected text.",
     ),
     AiAction(
-        label = "→ EN",
+        label = "EN",
         systemPrompt = "Translate the user's text into natural English. Return only the translated text.",
+        icon = PhosphorIcons.Regular.ArrowRight,
     ),
     AiAction(
-        label = "→ PL",
+        label = "PL",
         systemPrompt = "Translate the user's text into natural Polish with correct diacritics. Return only the translated text.",
+        icon = PhosphorIcons.Regular.ArrowRight,
     ),
     AiAction(
         label = "Shorter",
@@ -128,6 +133,7 @@ private fun AiActionRow(loading: Boolean, onRunAction: (AiAction) -> Unit) {
         AI_ACTIONS.forEach { action ->
             GlassChip(
                 label = action.label,
+                leading = action.icon,
                 onClick = { onRunAction(action) },
                 enabled = !loading,
                 compact = true,

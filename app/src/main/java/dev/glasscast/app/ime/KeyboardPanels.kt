@@ -202,7 +202,7 @@ internal fun CastPanel(
 private fun InlineCastItem(result: CastResult, onClick: () -> Unit) {
     val (title, badge) = when (result) {
         is CastResult.Calculation -> "= ${result.answer}" to "Insert"
-        is CastResult.SnippetMatch -> "${result.snippet.keyword} → ${result.preview}" to "Snippet"
+        is CastResult.SnippetMatch -> "${result.snippet.keyword} · ${result.preview}" to "Snippet"
         is CastResult.ClipboardMatch -> result.item.text to "Paste"
         is CastResult.AppMatch -> result.app.label to "Open"
         is CastResult.SystemAction -> result.title to "Action"

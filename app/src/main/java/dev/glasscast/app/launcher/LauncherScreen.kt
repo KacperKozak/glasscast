@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
@@ -29,6 +30,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect as ComposeRect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -499,42 +501,56 @@ fun LauncherScreen(
             }
         },
     ) {
-        LauncherHome(
-            gridPreset = gridPreset,
-            slots = slots,
-            appsByPackage = appsByPackage,
-            iconFor = ::iconFor,
-            hasIconOverride = ::hasIconOverride,
-            slotIconFor = ::slotIconFor,
-            specialItemsFor = ::specialItemsFor,
-            onLaunch = { app, bounds ->
-                val origin = slotBounds.entries.firstOrNull { it.value == bounds }?.key
-                if (origin != null) {
-                    homeLaunchSlots[app.packageName] = origin
-                    publishIconBounds()
-                }
-                launchApp(app, bounds)
-            },
-            onEditSlot = { editingSlotIndex = it },
-            onReportSlotBounds = { index, _, bounds -> slotBounds[index] = bounds },
-            onOpenSearch = { settleSearch(open = true) },
-            onOpenSettings = { settingsOpen = true },
+        // Stationary edge-to-edge vignette + Haze source so scaling Home during Search or Notification pull
+        // never reveals un-vignetted border gaps at the screen edges.
+        Box(
             modifier = Modifier
-                // Record the full edge-to-edge Home layer for Haze BEFORE scaling it down.
+                .fillMaxSize()
                 .hazeSource(homeHaze)
-                .graphicsLayer {
-                    val progress = searchProgress.value
-                    val notify = notifyProgress.value
-                    alpha = (1f - progress) * (1f - 0.12f * notify)
-                    scaleX = 1f - 0.04f * progress - 0.045f * notify
-                    scaleY = scaleX
-                    translationY = notify * 18.dp.toPx()
-                }
-                .then(
-                    if (overlayOpen) Modifier.clearAndSetSemantics { hideFromAccessibility() }
-                    else Modifier,
+                .background(
+                    Brush.verticalGradient(
+                        0f to dev.glasscast.app.ui.theme.GlassColors.GlassBase.copy(alpha = 0.66f),
+                        0.36f to dev.glasscast.app.ui.theme.GlassColors.GlassBase.copy(alpha = 0.34f),
+                        0.62f to dev.glasscast.app.ui.theme.GlassColors.GlassBase.copy(alpha = 0.22f),
+                        1f to dev.glasscast.app.ui.theme.GlassColors.GlassBase.copy(alpha = 0.80f),
+                    ),
                 ),
-        )
+        ) {
+            LauncherHome(
+                gridPreset = gridPreset,
+                slots = slots,
+                appsByPackage = appsByPackage,
+                iconFor = ::iconFor,
+                hasIconOverride = ::hasIconOverride,
+                slotIconFor = ::slotIconFor,
+                specialItemsFor = ::specialItemsFor,
+                onLaunch = { app, bounds ->
+                    val origin = slotBounds.entries.firstOrNull { it.value == bounds }?.key
+                    if (origin != null) {
+                        homeLaunchSlots[app.packageName] = origin
+                        publishIconBounds()
+                    }
+                    launchApp(app, bounds)
+                },
+                onEditSlot = { editingSlotIndex = it },
+                onReportSlotBounds = { index, _, bounds -> slotBounds[index] = bounds },
+                onOpenSearch = { settleSearch(open = true) },
+                onOpenSettings = { settingsOpen = true },
+                modifier = Modifier
+                    .graphicsLayer {
+                        val progress = searchProgress.value
+                        val notify = notifyProgress.value
+                        alpha = (1f - progress) * (1f - 0.12f * notify)
+                        scaleX = 1f - 0.04f * progress - 0.045f * notify
+                        scaleY = scaleX
+                        translationY = notify * 18.dp.toPx()
+                    }
+                    .then(
+                        if (overlayOpen) Modifier.clearAndSetSemantics { hideFromAccessibility() }
+                        else Modifier,
+                    ),
+            )
+        }
 
         if (searchOpen || searchVisible) {
             val clips by clipboardStore.items.collectAsState()

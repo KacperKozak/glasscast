@@ -287,7 +287,7 @@ internal fun GestureKeyCap(
                             overlayOptions = spec.extendedDown
                             selectedIdx = 0
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onOverlayChange(KeyOverlayState("${spec.base} ↓", spec.extendedDown, 0))
+                            onOverlayChange(KeyOverlayState(spec.base, spec.extendedDown, 0))
                         }
 
                         val opts = overlayOptions
@@ -299,7 +299,7 @@ internal fun GestureKeyCap(
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onOverlayChange(
                                     KeyOverlayState(
-                                        if (holdTriggered) spec.base else "${spec.base} ↓",
+                                        spec.base,
                                         opts,
                                         newIdx,
                                     ),

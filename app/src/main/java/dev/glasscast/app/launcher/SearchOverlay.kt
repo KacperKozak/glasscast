@@ -78,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.adamglin.PhosphorIcons
 import com.adamglin.phosphoricons.Regular
+import com.adamglin.phosphoricons.regular.ArrowRight
 import com.adamglin.phosphoricons.regular.Calculator
 import com.adamglin.phosphoricons.regular.ClipboardText
 import com.adamglin.phosphoricons.regular.Folder
@@ -504,7 +505,19 @@ private fun ResultRow(
                 is CastResult.AppMatch -> ResultTitle(result.app.label)
                 is CastResult.SnippetMatch -> {
                     ResultTitle(result.snippet.title)
-                    ResultSubtitle("${result.snippet.keyword}  →  ${result.preview}")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        ResultSubtitle(result.snippet.keyword)
+                        Icon(
+                            imageVector = PhosphorIcons.Regular.ArrowRight,
+                            contentDescription = null,
+                            tint = GlassColors.TextMuted,
+                            modifier = Modifier.size(11.dp),
+                        )
+                        ResultSubtitle(result.preview)
+                    }
                 }
                 is CastResult.ClipboardMatch -> {
                     ResultTitle(result.item.text, maxLines = 2)

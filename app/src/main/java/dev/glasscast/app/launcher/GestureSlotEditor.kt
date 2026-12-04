@@ -27,9 +27,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -69,10 +66,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.adamglin.PhosphorIcons
 import com.adamglin.phosphoricons.Regular
+import com.adamglin.phosphoricons.regular.ArrowDown
+import com.adamglin.phosphoricons.regular.ArrowLeft
+import com.adamglin.phosphoricons.regular.ArrowRight
+import com.adamglin.phosphoricons.regular.ArrowUp
 import com.adamglin.phosphoricons.regular.CalendarBlank
 import com.adamglin.phosphoricons.regular.ClipboardText
 import com.adamglin.phosphoricons.regular.Folder
+import com.adamglin.phosphoricons.regular.HandTap
+import com.adamglin.phosphoricons.regular.MagnifyingGlass
 import com.adamglin.phosphoricons.regular.Users
+import com.adamglin.phosphoricons.regular.X
 import dev.chrisbanes.haze.HazeState
 import dev.glasscast.app.core.LaunchableApp
 import dev.glasscast.app.core.icons.GestureSlot
@@ -104,6 +108,14 @@ internal fun specialDirectionIcon(type: SpecialDirectionType): ImageVector = whe
     SpecialDirectionType.FAVORITE_CONTACTS -> PhosphorIcons.Regular.Users
     SpecialDirectionType.UPCOMING_EVENTS -> PhosphorIcons.Regular.CalendarBlank
     SpecialDirectionType.RECENT_CLIPBOARD -> PhosphorIcons.Regular.ClipboardText
+}
+
+private fun directionIcon(direction: SlotDirection): ImageVector = when (direction) {
+    SlotDirection.LEFT -> PhosphorIcons.Regular.ArrowLeft
+    SlotDirection.RIGHT -> PhosphorIcons.Regular.ArrowRight
+    SlotDirection.UP -> PhosphorIcons.Regular.ArrowUp
+    SlotDirection.DOWN -> PhosphorIcons.Regular.ArrowDown
+    SlotDirection.CENTER -> PhosphorIcons.Regular.HandTap
 }
 
 @Composable
@@ -319,7 +331,7 @@ internal fun GestureSlotEditor(
                             )
                         }
                         GlassIconButton(
-                            icon = Icons.Rounded.Close,
+                            icon = PhosphorIcons.Regular.X,
                             contentDescription = "Close",
                             onClick = onDismiss,
                             size = 34.dp,
@@ -354,7 +366,8 @@ internal fun GestureSlotEditor(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     GlassChip(
-                        label = "Apps (${selectedDir.symbol} ${selectedDir.label})",
+                        label = "Apps · ${selectedDir.label}",
+                        leading = directionIcon(selectedDir),
                         selected = trayMode == EditorTrayMode.APPS,
                         compact = true,
                         onClick = {
@@ -364,7 +377,8 @@ internal fun GestureSlotEditor(
                     )
                     val specialDir = if (selectedDir == SlotDirection.CENTER) SlotDirection.UP else selectedDir
                     GlassChip(
-                        label = "Special (${specialDir.symbol} ${specialDir.label})",
+                        label = "Special · ${specialDir.label}",
+                        leading = directionIcon(specialDir),
                         selected = trayMode == EditorTrayMode.SPECIAL,
                         accent = GlassColors.AccentSecondary,
                         compact = true,
@@ -392,7 +406,7 @@ internal fun GestureSlotEditor(
                             .padding(horizontal = 12.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Rounded.Search, null, tint = GlassColors.TextMuted, modifier = Modifier.size(16.dp))
+                        Icon(PhosphorIcons.Regular.MagnifyingGlass, null, tint = GlassColors.TextMuted, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(8.dp))
                         Box(Modifier.weight(1f)) {
                             if (searchQuery.isEmpty()) {
@@ -601,17 +615,34 @@ private fun WireframeDropCell(
             .clickable(onClick = onTap)
             .padding(horizontal = 5.dp, vertical = 5.dp),
     ) {
-        Text(
-            text = when {
-                isCenter -> "Tap"
-                special != null -> direction.symbol
-                chain.isNotEmpty() -> "${direction.symbol} ${chain.size}/${direction.maxApps}"
-                else -> direction.symbol
-            },
-            color = if (isHovered) GlassColors.Accent else GlassColors.TextMuted,
-            fontSize = 10.sp,
-            modifier = Modifier.align(Alignment.TopStart).padding(start = 3.dp),
-        )
+        val badgeColor = if (isHovered) GlassColors.Accent else GlassColors.TextMuted
+        Row(
+            modifier = Modifier.align(Alignment.TopStart).padding(start = 3.dp, top = 1.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            if (isCenter) {
+                Text(
+                    text = "Tap",
+                    color = badgeColor,
+                    fontSize = 10.sp,
+                )
+            } else {
+                Icon(
+                    imageVector = directionIcon(direction),
+                    contentDescription = direction.label,
+                    tint = badgeColor,
+                    modifier = Modifier.size(11.dp),
+                )
+                if (special == null && chain.isNotEmpty()) {
+                    Text(
+                        text = "${chain.size}/${direction.maxApps}",
+                        color = badgeColor,
+                        fontSize = 9.5.sp,
+                    )
+                }
+            }
+        }
         when {
             special != null -> {
                 Column(
@@ -734,7 +765,7 @@ private fun RemoveAppButton(label: String, modifier: Modifier, onRemove: () -> U
     }
     CompositionLocalProvider(LocalViewConfiguration provides compactTouchTarget) {
         Box(modifier.clickable(onClick = onRemove), contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.Close, "Remove $label", tint = GlassColors.TextMuted, modifier = Modifier.size(10.dp))
+            Icon(PhosphorIcons.Regular.X, "Remove $label", tint = GlassColors.TextMuted, modifier = Modifier.size(10.dp))
         }
     }
 }

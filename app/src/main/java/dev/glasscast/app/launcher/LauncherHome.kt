@@ -144,7 +144,7 @@ internal fun LauncherHome(
     modifier: Modifier = Modifier,
 ) {
     var drag by remember(gridPreset) { mutableStateOf<SlotDrag?>(null) }
-    var rootSize by remember { mutableStateOf(IntSize.Zero) }
+    var overlayBounds by remember { mutableStateOf(ComposeRect.Zero) }
     val clusterAlpha by animateFloatAsState(
         targetValue = if (drag == null) 1f else 0.14f,
         animationSpec = tween(durationMillis = 120),
@@ -158,18 +158,9 @@ internal fun LauncherHome(
     Box(
         modifier
             .fillMaxSize()
-            .onSizeChanged { rootSize = it }
-            // Gentle vignette: lets the blurred wallpaper breathe in the middle.
-            .background(
-                Brush.verticalGradient(
-                    0f to GlassColors.GlassBase.copy(alpha = 0.66f),
-                    0.36f to GlassColors.GlassBase.copy(alpha = 0.34f),
-                    0.62f to GlassColors.GlassBase.copy(alpha = 0.22f),
-                    1f to GlassColors.GlassBase.copy(alpha = 0.80f),
-                ),
-            )
             .statusBarsPadding()
-            .navigationBarsPadding(),
+            .navigationBarsPadding()
+            .onGloballyPositioned { overlayBounds = it.boundsInRoot() },
     ) {
         HomeClock(
             Modifier
@@ -194,7 +185,7 @@ internal fun LauncherHome(
         ) {
             GestureSlotsCluster(
                 gridPreset, slots, appsByPackage, iconFor, slotIconFor,
-                specialItemsFor, rootSize,
+                specialItemsFor, overlayBounds,
                 onLaunch, onEditSlot, onReportSlotBounds,
                 onDrag = { drag = it },
                 modifier = Modifier.graphicsLayer { alpha = clusterAlpha },
@@ -697,7 +688,7 @@ private fun GestureSlotsCluster(
     iconFor: (LaunchableApp) -> ImageVector,
     slotIconFor: (GestureSlot) -> ImageVector?,
     specialItemsFor: (SpecialDirectionType) -> List<SpecialGestureItem>,
-    rootSize: IntSize,
+    overlayBounds: ComposeRect,
     onLaunch: (LaunchableApp, Rect?) -> Unit,
     onEditSlot: (Int) -> Unit,
     onReportSlotBounds: (Int, GestureSlot, Rect) -> Unit,
@@ -740,7 +731,7 @@ private fun GestureSlotsCluster(
                                 isFolder = isFolder,
                                 cellSize = cellSize,
                                 iconSize = iconSize,
-                                rootSize = rootSize,
+                                overlayBounds = overlayBounds,
                                 specialItemsFor = specialItemsFor,
                                 onDrag = onDrag,
                                 onLaunch = { pkg, bounds ->
@@ -766,7 +757,7 @@ private fun GestureSlotTile(
     isFolder: Boolean,
     cellSize: Dp,
     iconSize: Dp,
-    rootSize: IntSize,
+    overlayBounds: ComposeRect,
     specialItemsFor: (SpecialDirectionType) -> List<SpecialGestureItem>,
     onDrag: (SlotDrag?) -> Unit,
     onLaunch: (String?, Rect?) -> Unit,
@@ -784,7 +775,7 @@ private fun GestureSlotTile(
         label = "slotPull",
     )
     val launchPulse = remember { Animatable(0f) }
-    val currentRootSize by rememberUpdatedState(rootSize)
+    val currentOverlayBounds by rememberUpdatedState(overlayBounds)
     val specialItemsProvider by rememberUpdatedState(specialItemsFor)
     val dragCallback by rememberUpdatedState(onDrag)
     val launchCallback by rememberUpdatedState(onLaunch)
@@ -891,8 +882,26 @@ private fun GestureSlotTile(
                             if (lockedDirection == null && dragged && distance >= dragSlop) {
                                 lockedDirection = displacement.slotDirection()
                             } else if (lockedDirection != null) {
-                                val along = displacement.axisProjection(lockedDirection)
-                                if (along < unlockDeadzone) {
+                                val dir = lockedDirection!!
+                                val along = displacement.axisProjection(dir)
+                                val countForDir = slot.specialFor(dir)?.let { specialItemsProvider(it).size }
+                                    ?: slot.appsFor(dir).size
+                                val ob = currentOverlayBounds
+                                val localAnchor = slotCenterInRoot - ob.topLeft
+                                val layoutForDir = computeChainLayout(
+                                    anchor = localAnchor,
+                                    direction = dir,
+                                    count = countForDir,
+                                    rootSize = IntSize(ob.width.roundToInt(), ob.height.roundToInt()),
+                                    pitch = 68.dp.toPx(),
+                                    safePad = 37.dp.toPx(),
+                                )
+                                val shouldUnlock = if (previewRevealed && layoutForDir.isWrapped) {
+                                    distance < unlockDeadzone || along < -14.dp.toPx()
+                                } else {
+                                    along < unlockDeadzone
+                                }
+                                if (shouldUnlock) {
                                     lockedDirection = null
                                 }
                             }
@@ -928,43 +937,42 @@ private fun GestureSlotTile(
                                 } else {
                                     slot.appsFor(direction).size
                                 }
-                                val edgePad = 24.dp.toPx()
-                                val availablePx = when (direction) {
-                                    SlotDirection.UP -> (slotCenterInRoot.y - edgePad).coerceAtLeast(dragSlop)
-                                    SlotDirection.DOWN -> if (currentRootSize.height > 0) {
-                                        (currentRootSize.height - slotCenterInRoot.y - edgePad).coerceAtLeast(dragSlop)
-                                    } else {
-                                        deepDragStart + appsCount * stepDistance
-                                    }
-                                    SlotDirection.LEFT -> (slotCenterInRoot.x - edgePad).coerceAtLeast(dragSlop)
-                                    SlotDirection.RIGHT -> if (currentRootSize.width > 0) {
-                                        (currentRootSize.width - slotCenterInRoot.x - edgePad).coerceAtLeast(dragSlop)
-                                    } else {
-                                        deepDragStart + appsCount * stepDistance
-                                    }
-                                    SlotDirection.CENTER -> dragSlop
-                                }
-                                val edgeConstrained = appsCount > 1 &&
-                                    availablePx < deepDragStart + (appsCount - 1) * stepDistance
-                                val effStep = if (edgeConstrained) {
-                                    ((availablePx - dragSlop) / appsCount).coerceIn(22.dp.toPx(), stepDistance)
-                                } else {
-                                    stepDistance
-                                }
-                                val effDeepStart = if (edgeConstrained) {
-                                    (dragSlop + effStep).coerceAtMost(deepDragStart)
-                                } else {
-                                    deepDragStart
-                                }
-                                val maxAlong = effDeepStart + maxOf(appsCount - 1, 0) * effStep + effStep * 1.1f
-                                val canceledByDistance = !fast && (
-                                    (!edgeConstrained && alongAxis > maxAlong) || perpAxis > maxSideCancelPx
+                                val ob = currentOverlayBounds
+                                val localAnchor = slotCenterInRoot - ob.topLeft
+                                val chainLayout = computeChainLayout(
+                                    anchor = localAnchor,
+                                    direction = direction,
+                                    count = appsCount,
+                                    rootSize = IntSize(ob.width.roundToInt(), ob.height.roundToInt()),
+                                    pitch = 68.dp.toPx(),
+                                    safePad = 37.dp.toPx(),
                                 )
                                 val step = when {
-                                    canceledByDistance -> -1
-                                    fast || alongAxis <= effDeepStart -> 0
-                                    else -> (1 + ((alongAxis - effDeepStart) / effStep).toInt())
-                                        .coerceAtMost((appsCount - 1).coerceAtLeast(0))
+                                    appsCount <= 0 -> -1
+                                    fast -> 0
+                                    chainLayout.isWrapped && previewRevealed -> {
+                                        val localPointer = localAnchor + displacement
+                                        var nearestIdx = 0
+                                        var nearestDist = Float.MAX_VALUE
+                                        chainLayout.centers.forEachIndexed { idx, center ->
+                                            val d = (localPointer - center).getDistance()
+                                            if (d < nearestDist) {
+                                                nearestDist = d
+                                                nearestIdx = idx
+                                            }
+                                        }
+                                        if (nearestDist > 130.dp.toPx()) -1 else nearestIdx
+                                    }
+                                    else -> {
+                                        val maxAlong = deepDragStart + maxOf(appsCount - 1, 0) * stepDistance + stepDistance * 1.1f
+                                        val canceledByDistance = alongAxis > maxAlong || perpAxis > maxSideCancelPx
+                                        when {
+                                            canceledByDistance -> -1
+                                            alongAxis <= deepDragStart -> 0
+                                            else -> (1 + ((alongAxis - deepDragStart) / stepDistance).toInt())
+                                                .coerceAtMost((appsCount - 1).coerceAtLeast(0))
+                                        }
+                                    }
                                 }
                                 SlotAim(direction, step)
                             }
@@ -1237,48 +1245,21 @@ private fun DirectionalPreview(
         }
         val anchor = drag.centerInRoot - origin
         val radius = 27.dp.toPx()
-        val edgeX = (padding + radius).coerceAtMost(width / 2f)
-        val edgeY = (padding + radius).coerceAtMost(height / 2f)
-        val safeCenters = ComposeRect(edgeX, edgeY, width - edgeX, height - edgeY)
+        val safePad = padding + radius
         val pitch = 68.dp.toPx()
-        val clearance = 56.dp.toPx()
-        val centers = mutableListOf(anchor)
-        if (lockedDirection != null && items.isNotEmpty()) {
-            // Render only the locked direction's chain, using adjacent lanes if an edge cuts it short.
-            val step = when (lockedDirection) {
-                SlotDirection.LEFT -> Offset(-pitch, 0f)
-                SlotDirection.RIGHT -> Offset(pitch, 0f)
-                SlotDirection.UP -> Offset(0f, -pitch)
-                SlotDirection.DOWN -> Offset(0f, pitch)
-                SlotDirection.CENTER -> Offset.Zero
-            }
-            val across = if (step.x == 0f) Offset(pitch, 0f) else Offset(0f, -pitch)
-            val limit = (maxOf(width, height) / pitch).toInt() + 1
-            val candidates = sequence {
-                for (lane in 0..(2 * limit)) {
-                    val laneIndex = if (lane % 2 == 0) -lane / 2 else (lane + 1) / 2
-                    for (depth in 1..limit) {
-                        val point = anchor + step * depth.toFloat() + across * laneIndex.toFloat()
-                        if (point in safeCenters) yield(point)
-                    }
-                }
-            }.iterator()
-
-            repeat(items.size) {
-                var point = anchor + step * (it + 1).toFloat()
-                while (candidates.hasNext()) {
-                    val candidate = candidates.next()
-                    if (centers.none { abs(it.x - candidate.x) < clearance && abs(it.y - candidate.y) < clearance }) {
-                        point = candidate
-                        break
-                    }
-                }
-                centers += Offset(
-                    point.x.coerceIn(safeCenters.left, safeCenters.right),
-                    point.y.coerceIn(safeCenters.top, safeCenters.bottom),
-                )
-            }
+        val chainLayout = if (lockedDirection != null && items.isNotEmpty()) {
+            computeChainLayout(
+                anchor = anchor,
+                direction = lockedDirection,
+                count = items.size,
+                rootSize = IntSize(width, height),
+                pitch = pitch,
+                safePad = safePad,
+            )
+        } else {
+            ChainLayout(emptyList(), false)
         }
+        val centers = listOf(anchor) + chainLayout.centers
 
         layout(width, height) {
             centers.forEachIndexed { index, targetPoint ->
@@ -1307,7 +1288,12 @@ private fun DirectionalPreview(
                     point.y - label.height / 2f
                 } else {
                     val highestItemY = itemCenters.minOf { lerp(anchor, it, bloomProgress).y }
-                    highestItemY - radius - label.height - 10.dp.toPx()
+                    val topRefY = if (lockedDirection == SlotDirection.DOWN && chainLayout.isWrapped) {
+                        minOf(highestItemY, anchor.y)
+                    } else {
+                        highestItemY
+                    }
+                    topRefY - radius - label.height - 12.dp.toPx()
                 }
                 label.place(
                     labelX.roundToInt().coerceIn(padding, width - padding - label.width),
@@ -1316,6 +1302,94 @@ private fun DirectionalPreview(
                 )
             }
         }
+    }
+}
+
+private data class ChainLayout(
+    val centers: List<Offset>,
+    val isWrapped: Boolean,
+)
+
+/**
+ * Shared chain geometry used by BOTH touch aiming ([GestureSlotTile]) and rendering ([DirectionalPreview]),
+ * so wrapped edge chains (such as bottom-row DOWN) match visual icon positions 1:1.
+ */
+private fun computeChainLayout(
+    anchor: Offset,
+    direction: SlotDirection,
+    count: Int,
+    rootSize: IntSize,
+    pitch: Float,
+    safePad: Float,
+): ChainLayout {
+    if (count <= 0 || direction == SlotDirection.CENTER) return ChainLayout(emptyList(), false)
+    val step = when (direction) {
+        SlotDirection.LEFT -> Offset(-pitch, 0f)
+        SlotDirection.RIGHT -> Offset(pitch, 0f)
+        SlotDirection.UP -> Offset(0f, -pitch)
+        SlotDirection.DOWN -> Offset(0f, pitch)
+        SlotDirection.CENTER -> Offset.Zero
+    }
+    val straight = List(count) { i -> anchor + step * (i + 1).toFloat() }
+    if (rootSize.width <= 0 || rootSize.height <= 0) return ChainLayout(straight, false)
+
+    val edgeX = safePad.coerceAtMost(rootSize.width / 2f)
+    val edgeY = safePad.coerceAtMost(rootSize.height / 2f)
+    val safe = ComposeRect(edgeX, edgeY, rootSize.width - edgeX, rootSize.height - edgeY)
+
+    if (straight.all { it in safe }) {
+        return ChainLayout(straight, isWrapped = false)
+    }
+
+    return when (direction) {
+        SlotDirection.DOWN, SlotDirection.UP -> {
+            // Not enough vertical room: lay out in a single clean horizontal row expanding inward.
+            val rowY = (anchor.y + step.y).coerceIn(safe.top, safe.bottom)
+            val expandDir = if (anchor.x > rootSize.width / 2f) -1f else 1f
+            val rowPitch = if (count > 1) {
+                (safe.width / (count - 1)).coerceAtMost(pitch)
+            } else {
+                pitch
+            }
+            val span = (count - 1) * rowPitch
+            var startX = anchor.x.coerceIn(safe.left, safe.right)
+            val endX = startX + expandDir * span
+            if (endX < safe.left) startX = (safe.left + span).coerceAtMost(safe.right)
+            if (endX > safe.right) startX = (safe.right - span).coerceAtLeast(safe.left)
+            val centers = List(count) { i ->
+                Offset((startX + expandDir * rowPitch * i).coerceIn(safe.left, safe.right), rowY)
+            }
+            ChainLayout(centers, isWrapped = true)
+        }
+        SlotDirection.LEFT, SlotDirection.RIGHT -> {
+            // Not enough horizontal room: extend horizontally as far as fits, then bend cleanly UP.
+            val centers = mutableListOf<Offset>()
+            var lastX = anchor.x
+            var turnedUp = false
+            var upStep = 0
+            for (i in 0 until count) {
+                if (!turnedUp) {
+                    val candidateX = anchor.x + step.x * (i + 1).toFloat()
+                    if (candidateX in safe.left..safe.right) {
+                        lastX = candidateX
+                        centers += Offset(candidateX, anchor.y.coerceIn(safe.top, safe.bottom))
+                        continue
+                    } else {
+                        turnedUp = true
+                        if (i == 0) {
+                            lastX = candidateX.coerceIn(safe.left, safe.right)
+                            centers += Offset(lastX, anchor.y.coerceIn(safe.top, safe.bottom))
+                            continue
+                        }
+                    }
+                }
+                upStep += 1
+                val y = (anchor.y - pitch * upStep).coerceIn(safe.top, safe.bottom)
+                centers += Offset(lastX, y)
+            }
+            ChainLayout(centers, isWrapped = true)
+        }
+        SlotDirection.CENTER -> ChainLayout(emptyList(), false)
     }
 }
 
