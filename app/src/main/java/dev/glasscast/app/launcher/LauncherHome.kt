@@ -189,11 +189,10 @@ internal fun LauncherHome(
                 onDrag = { drag = it },
                 modifier = Modifier.graphicsLayer { alpha = clusterAlpha },
             )
-            Spacer(Modifier.height(34.dp))
-            HomeSearchPill(
+            Spacer(Modifier.height(42.dp))
+            HomeSearchHint(
                 onOpenSearch,
-                modifier = Modifier.padding(horizontal = 22.dp)
-                    .graphicsLayer { alpha = searchPillAlpha },
+                modifier = Modifier.graphicsLayer { alpha = searchPillAlpha },
             )
         }
         drag?.let { active ->
@@ -1253,26 +1252,27 @@ private fun DirectionalPreview(
 }
 
 @Composable
-private fun HomeSearchPill(onOpenSearch: () -> Unit, modifier: Modifier = Modifier) {
-    GlassPill(
-        modifier = modifier.fillMaxWidth(),
-        onClick = onOpenSearch,
-        onClickLabel = "Open search",
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+private fun HomeSearchHint(onOpenSearch: () -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .clip(GlassShapes.Pill)
+            .clickable(onClickLabel = "Open search", onClick = onOpenSearch)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Icon(
             PhosphorIcons.Regular.MagnifyingGlass,
             contentDescription = null,
-            tint = GlassColors.Accent,
-            modifier = Modifier.size(19.dp),
+            tint = GlassColors.TextPrimary.copy(alpha = 0.44f),
+            modifier = Modifier.size(13.dp),
         )
-        Spacer(Modifier.width(12.dp))
         Text(
-            "Search or swipe up",
-            color = GlassColors.TextMuted,
-            fontSize = 14.5.sp,
+            "Swipe up to search",
+            color = GlassColors.TextPrimary.copy(alpha = 0.44f),
+            fontSize = 12.sp,
             fontWeight = FontWeight.Light,
-            modifier = Modifier.weight(1f),
+            letterSpacing = 0.4.sp,
         )
     }
 }
