@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.glasscast.app.core.settings.AppearanceStore
 import dev.glasscast.app.launcher.home.WallpaperProceduralBackdrop
+import dev.glasscast.app.launcher.home.rememberGyroParallax
 import dev.glasscast.app.ui.shaders.WallpaperShaderPreset
 import dev.glasscast.app.ui.shaders.createWallpaperShader
 import dev.glasscast.app.ui.theme.GlassColors
@@ -85,6 +86,7 @@ internal fun ShaderLab(
 
     val enabled by appearanceStore.wallpaperEnabled.collectAsState()
     val preset by appearanceStore.wallpaperShader.collectAsState()
+    val gyroEnabled by appearanceStore.wallpaperGyro.collectAsState()
     val wallpaperVersion by appearanceStore.wallpaperVersion.collectAsState()
 
     var photo by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -158,6 +160,7 @@ internal fun ShaderLab(
             preset = preset,
             photo = photo,
             tint = tint,
+            gyroEnabled = gyroEnabled,
             isActive = isActive,
             modifier = Modifier
                 .fillMaxWidth()
@@ -195,6 +198,24 @@ internal fun ShaderLab(
                 )
             }
             MinimalSwitch(checked = enabled, accent = tint)
+        }
+
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(role = Role.Switch) { appearanceStore.setWallpaperGyro(!gyroEnabled) }
+                .padding(horizontal = SettingsInset, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Gyro depth", color = GlassColors.TextPrimary, fontSize = 14.5.sp)
+                Text(
+                    if (gyroEnabled) "Subtle parallax shift as you tilt" else "Off · stationary wallpaper",
+                    color = GlassColors.TextSubtle,
+                    fontSize = 12.sp,
+                )
+            }
+            MinimalSwitch(checked = gyroEnabled, accent = tint)
         }
     }
 }
@@ -237,11 +258,19 @@ private fun ShaderPreviewCanvas(
     preset: WallpaperShaderPreset,
     photo: ImageBitmap?,
     tint: Color,
+    gyroEnabled: Boolean,
     isActive: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val supportsAgsl = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     val shaderActive = supportsAgsl && preset != WallpaperShaderPreset.NONE
+
+    val parallax by rememberGyroParallax(enabled = gyroEnabled && isActive)
+    val overscanScale by animateFloatAsState(
+        targetValue = if (gyroEnabled) 1.09f else 1f,
+        animationSpec = Motion.Settle,
+        label = "previewOverscan",
+    )
 
     var size by remember { mutableStateOf(IntSize.Zero) }
     var timeSeconds by remember { mutableFloatStateOf(0f) }
@@ -333,15 +362,25 @@ private fun ShaderPreviewCanvas(
                     }
                 },
         ) {
+            val parallaxModifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = overscanScale
+                    scaleY = overscanScale
+                    val maxShiftX = minOf(10.dp.toPx(), this.size.width * (overscanScale - 1f) * 0.48f)
+                    val maxShiftY = minOf(10.dp.toPx(), this.size.height * (overscanScale - 1f) * 0.48f)
+                    translationX = parallax.x * maxShiftX
+                    translationY = parallax.y * maxShiftY
+                }
             if (photo != null) {
                 Image(
                     bitmap = photo,
                     contentDescription = "Wallpaper shader preview",
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = parallaxModifier,
                 )
             } else {
-                WallpaperProceduralBackdrop(tint = tint, modifier = Modifier.fillMaxSize())
+                WallpaperProceduralBackdrop(tint = tint, modifier = parallaxModifier)
             }
         }
 

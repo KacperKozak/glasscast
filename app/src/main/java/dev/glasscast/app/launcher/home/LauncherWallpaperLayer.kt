@@ -102,6 +102,7 @@ internal fun LauncherWallpaperLayer(
     modifier: Modifier = Modifier,
 ) {
     val preset by appearanceStore.wallpaperShader.collectAsState()
+    val gyroEnabled by appearanceStore.wallpaperGyro.collectAsState()
     val wallpaperVersion by appearanceStore.wallpaperVersion.collectAsState()
     val tint = LocalGlassTint.current.color
 
@@ -115,6 +116,13 @@ internal fun LauncherWallpaperLayer(
         resumed = true
         onPauseOrDispose { resumed = false }
     }
+
+    val parallax by rememberGyroParallax(enabled = gyroEnabled && resumed && !pauseAnimation)
+    val overscanScale by animateFloatAsState(
+        targetValue = if (gyroEnabled) 1.09f else 1f,
+        animationSpec = Motion.Settle,
+        label = "wallpaperOverscan",
+    )
 
     val supportsAgsl = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     val shaderActive = supportsAgsl && preset != WallpaperShaderPreset.NONE
@@ -186,15 +194,25 @@ internal fun LauncherWallpaperLayer(
                 renderEffect = combined?.asComposeRenderEffect()
             },
     ) {
+        val parallaxModifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                scaleX = overscanScale
+                scaleY = overscanScale
+                val maxShiftX = minOf(18.dp.toPx(), size.width * (overscanScale - 1f) * 0.48f)
+                val maxShiftY = minOf(18.dp.toPx(), size.height * (overscanScale - 1f) * 0.48f)
+                translationX = parallax.x * maxShiftX
+                translationY = parallax.y * maxShiftY
+            }
         if (photo != null) {
             Image(
                 bitmap = photo!!,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
+                modifier = parallaxModifier,
             )
         } else {
-            WallpaperProceduralBackdrop(tint = tint, modifier = Modifier.fillMaxSize())
+            WallpaperProceduralBackdrop(tint = tint, modifier = parallaxModifier)
         }
     }
 }
