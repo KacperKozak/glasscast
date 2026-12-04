@@ -73,12 +73,9 @@ import com.adamglin.phosphoricons.regular.ArrowDown
 import com.adamglin.phosphoricons.regular.ArrowLeft
 import com.adamglin.phosphoricons.regular.ArrowRight
 import com.adamglin.phosphoricons.regular.ArrowUp
-import com.adamglin.phosphoricons.regular.CalendarBlank
-import com.adamglin.phosphoricons.regular.ClipboardText
 import com.adamglin.phosphoricons.regular.Folder
 import com.adamglin.phosphoricons.regular.HandTap
 import com.adamglin.phosphoricons.regular.MagnifyingGlass
-import com.adamglin.phosphoricons.regular.Users
 import com.adamglin.phosphoricons.regular.X
 import dev.chrisbanes.haze.HazeState
 import dev.glasscast.app.core.LaunchableApp
@@ -87,6 +84,7 @@ import dev.glasscast.app.core.icons.PhosphorCatalog
 import dev.glasscast.app.core.icons.PhosphorIcon
 import dev.glasscast.app.core.icons.SlotDirection
 import dev.glasscast.app.core.icons.SpecialDirectionType
+import dev.glasscast.app.launcher.special.specialDirectionIcon
 import dev.glasscast.app.ui.theme.GlassChip
 import dev.glasscast.app.ui.theme.GlassColors
 import dev.glasscast.app.ui.theme.LocalGlassTint
@@ -107,12 +105,6 @@ private data class DragPayload(
 )
 
 private enum class EditorTrayMode { APPS, SPECIAL, ICON }
-
-internal fun specialDirectionIcon(type: SpecialDirectionType): ImageVector = when (type) {
-    SpecialDirectionType.FAVORITE_CONTACTS -> PhosphorIcons.Regular.Users
-    SpecialDirectionType.UPCOMING_EVENTS -> PhosphorIcons.Regular.CalendarBlank
-    SpecialDirectionType.RECENT_CLIPBOARD -> PhosphorIcons.Regular.ClipboardText
-}
 
 private fun directionIcon(direction: SlotDirection): ImageVector = when (direction) {
     SlotDirection.LEFT -> PhosphorIcons.Regular.ArrowLeft

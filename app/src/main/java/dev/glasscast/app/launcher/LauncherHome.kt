@@ -101,6 +101,10 @@ import dev.glasscast.app.core.icons.GestureSlot
 import dev.glasscast.app.core.icons.GridPreset
 import dev.glasscast.app.core.icons.SlotDirection
 import dev.glasscast.app.core.icons.SpecialDirectionType
+import dev.glasscast.app.launcher.special.SpecialGestureItem
+import dev.glasscast.app.launcher.special.specialDirectionIcon
+import dev.glasscast.app.launcher.state.OccupiedRegions
+import dev.glasscast.app.launcher.state.occupies
 import dev.glasscast.app.ui.theme.GlassChip
 import dev.glasscast.app.ui.theme.GlassColors
 import dev.glasscast.app.ui.theme.LocalGlassTint
@@ -129,14 +133,6 @@ private const val SlotHoldMillis = 420L
 private const val SlotFlickMillis = 190L
 private const val ChainRevealDelayMillis = 135L
 
-internal data class SpecialGestureItem(
-    val label: String,
-    val badgeText: String? = null,
-    val bitmap: ImageBitmap? = null,
-    val icon: ImageVector? = null,
-    val onTrigger: () -> Unit,
-)
-
 @Composable
 internal fun LauncherHome(
     gridPreset: GridPreset,
@@ -161,6 +157,7 @@ internal fun LauncherHome(
     onReportSlotBounds: (Int, GestureSlot, Rect) -> Unit,
     onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit,
+    occupiedRegions: OccupiedRegions,
     modifier: Modifier = Modifier,
 ) {
     val isEditing = editingSlotIndex != null
@@ -205,6 +202,7 @@ internal fun LauncherHome(
                 onRequestMonthDots = onRequestMonthDots,
                 onCalendarBlurChanged = onCalendarBlurChanged,
                 onOpenCalendarDate = onOpenCalendarDate,
+                occupiedRegions = occupiedRegions,
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .fillMaxWidth()
@@ -254,6 +252,7 @@ internal fun LauncherHome(
                 onEditSlot = onEditSlot,
                 onReportSlotBounds = onReportSlotBounds,
                 onDrag = { drag = it },
+                gridModifier = Modifier.occupies(occupiedRegions, "folders", inflate = 10.dp),
                 modifier = Modifier.graphicsLayer { alpha = clusterAlpha },
             )
             Spacer(Modifier.height(if (isEditing) 18.dp else 42.dp))
@@ -265,7 +264,9 @@ internal fun LauncherHome(
             } else {
                 HomeSearchHint(
                     onOpenSearch,
-                    modifier = Modifier.graphicsLayer { alpha = searchPillAlpha },
+                    modifier = Modifier
+                        .occupies(occupiedRegions, "searchHint")
+                        .graphicsLayer { alpha = searchPillAlpha },
                 )
             }
         }
@@ -312,6 +313,7 @@ private fun HomeClock(
     onRequestMonthDots: (LocalDate, LocalDate) -> Unit,
     onCalendarBlurChanged: (Float) -> Unit,
     onOpenCalendarDate: (LocalDate) -> Unit,
+    occupiedRegions: OccupiedRegions,
     modifier: Modifier = Modifier,
 ) {
     val now by produceState(ZonedDateTime.now()) {
@@ -334,14 +336,16 @@ private fun HomeClock(
             modifier = Modifier.padding(start = 2.dp),
         )
         Spacer(Modifier.height(26.dp))
-        HomeCalendar(
-            today = today,
-            locale = locale,
-            eventDots = eventDots,
-            onRequestMonthDots = onRequestMonthDots,
-            onMonthProgressChanged = onCalendarBlurChanged,
-            onOpenCalendarDate = onOpenCalendarDate,
-        )
+        Box(Modifier.occupies(occupiedRegions, "calendar", inflate = 8.dp)) {
+            HomeCalendar(
+                today = today,
+                locale = locale,
+                eventDots = eventDots,
+                onRequestMonthDots = onRequestMonthDots,
+                onMonthProgressChanged = onCalendarBlurChanged,
+                onOpenCalendarDate = onOpenCalendarDate,
+            )
+        }
     }
 }
 
@@ -845,6 +849,7 @@ private fun GestureSlotsCluster(
     onEditSlot: (Int) -> Unit,
     onReportSlotBounds: (Int, GestureSlot, Rect) -> Unit,
     onDrag: (SlotDrag?) -> Unit,
+    gridModifier: Modifier = Modifier,
     modifier: Modifier = Modifier,
 ) {
     val isEditing = editingSlotIndex != null
@@ -868,7 +873,7 @@ private fun GestureSlotsCluster(
         val gap = 14.dp
         val cellSize = ((clusterWidth - gap * (columns - 1)) / columns).coerceIn(46.dp, 64.dp)
         val iconSize = (cellSize * 0.68f).coerceIn(30.dp, 46.dp)
-        Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+        Column(gridModifier, verticalArrangement = Arrangement.spacedBy(gap)) {
             repeat(gridPreset.rows) { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                     repeat(columns) { column ->
