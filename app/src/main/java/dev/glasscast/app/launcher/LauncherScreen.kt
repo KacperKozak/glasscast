@@ -46,8 +46,11 @@ import dev.glasscast.app.core.AppRepository
 import dev.glasscast.app.core.CastResult
 import dev.glasscast.app.core.ClipboardStore
 import dev.glasscast.app.core.CommandEngine
+import dev.glasscast.app.core.FavoriteContact
 import dev.glasscast.app.core.LaunchableApp
 import dev.glasscast.app.core.SnippetStore
+import dev.glasscast.app.core.SpecialDataRepository
+import dev.glasscast.app.core.UpcomingEvent
 import dev.glasscast.app.core.ai.AiSettingsStore
 import dev.glasscast.app.core.icons.AppIconMapper
 import dev.glasscast.app.core.icons.FavoritesStore
@@ -55,6 +58,7 @@ import dev.glasscast.app.core.icons.GestureSlot
 import dev.glasscast.app.core.icons.GestureSlotsStore
 import dev.glasscast.app.core.icons.PhosphorCatalog
 import dev.glasscast.app.core.icons.SlotDirection
+import dev.glasscast.app.core.icons.SpecialDirectionType
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -70,6 +74,10 @@ fun LauncherScreen(
     iconMapper: AppIconMapper,
     favoritesStore: FavoritesStore,
     gestureSlotsStore: GestureSlotsStore,
+    specialDataRepository: SpecialDataRepository,
+    onRequestSpecialPermission: (SpecialDirectionType) -> Unit,
+    onOpenContact: (FavoriteContact) -> Unit,
+    onOpenEvent: (UpcomingEvent) -> Unit,
     onUpdateIconBounds: (Map<String, Rect>) -> Unit,
     onLaunchApp: (LaunchableApp, Rect?) -> Boolean,
     onBlurProgressChanged: (Float) -> Unit,
@@ -86,7 +94,87 @@ fun LauncherScreen(
     val overrides by iconMapper.overrides.collectAsState()
     val gridPreset by gestureSlotsStore.gridPreset.collectAsState()
     val slots by gestureSlotsStore.slots.collectAsState()
+    val contacts by specialDataRepository.contacts.collectAsState()
+    val upcomingEvents by specialDataRepository.events.collectAsState()
+    val clipboardItems by clipboardStore.items.collectAsState()
     val appsByPackage = remember(apps) { apps.distinctBy { it.packageName }.associateBy { it.packageName } }
+
+    fun specialItemsFor(type: SpecialDirectionType): List<SpecialGestureItem> = when (type) {
+        SpecialDirectionType.FAVORITE_CONTACTS -> when {
+            !specialDataRepository.hasContactsPermission() -> listOf(
+                SpecialGestureItem(
+                    label = "Allow Contacts",
+                    icon = specialDirectionIcon(type),
+                    onTrigger = { onRequestSpecialPermission(type) },
+                ),
+            )
+            contacts.isEmpty() -> listOf(
+                SpecialGestureItem(
+                    label = "No favorite contacts",
+                    icon = specialDirectionIcon(type),
+                    onTrigger = { onToast("Star contacts in Phone to see them here") },
+                ),
+            )
+            else -> contacts.map { contact ->
+                SpecialGestureItem(
+                    label = contact.name,
+                    badgeText = if (contact.photo == null) contact.initials else null,
+                    bitmap = contact.photo,
+                    icon = specialDirectionIcon(type),
+                    onTrigger = { onOpenContact(contact) },
+                )
+            }
+        }
+        SpecialDirectionType.UPCOMING_EVENTS -> when {
+            !specialDataRepository.hasCalendarPermission() -> listOf(
+                SpecialGestureItem(
+                    label = "Allow Calendar",
+                    icon = specialDirectionIcon(type),
+                    onTrigger = { onRequestSpecialPermission(type) },
+                ),
+            )
+            upcomingEvents.isEmpty() -> listOf(
+                SpecialGestureItem(
+                    label = "No upcoming events",
+                    icon = specialDirectionIcon(type),
+                    onTrigger = { onToast("No upcoming calendar events") },
+                ),
+            )
+            else -> upcomingEvents.map { event ->
+                SpecialGestureItem(
+                    label = event.detailLabel,
+                    badgeText = event.badgeText,
+                    icon = specialDirectionIcon(type),
+                    onTrigger = { onOpenEvent(event) },
+                )
+            }
+        }
+        SpecialDirectionType.RECENT_CLIPBOARD -> {
+            val recent = clipboardItems.take(5)
+            if (recent.isEmpty()) {
+                listOf(
+                    SpecialGestureItem(
+                        label = "Clipboard empty",
+                        icon = specialDirectionIcon(type),
+                        onTrigger = { onToast("Clipboard is empty") },
+                    ),
+                )
+            } else {
+                recent.mapIndexed { idx, item ->
+                    val clean = item.text.trim().replace("\n", " ")
+                    SpecialGestureItem(
+                        label = clean.take(40),
+                        badgeText = "#${idx + 1}",
+                        icon = specialDirectionIcon(type),
+                        onTrigger = {
+                            clipboardStore.copyToSystem(item.text)
+                            onToast("Copied: ${clean.take(24)}")
+                        },
+                    )
+                }
+            }
+        }
+    }
     val slotBounds = remember { mutableStateMapOf<Int, Rect>() }
     val homeLaunchSlots = remember { mutableMapOf<String, Int>() }
     fun iconFor(app: LaunchableApp): ImageVector = AppIconMapper.iconFor(app, overrides[app.packageName]).vector
@@ -418,6 +506,7 @@ fun LauncherScreen(
             iconFor = ::iconFor,
             hasIconOverride = ::hasIconOverride,
             slotIconFor = ::slotIconFor,
+            specialItemsFor = ::specialItemsFor,
             onLaunch = { app, bounds ->
                 val origin = slotBounds.entries.firstOrNull { it.value == bounds }?.key
                 if (origin != null) {
@@ -526,8 +615,13 @@ fun LauncherScreen(
                 hazeState = homeHaze,
                 pendingApp = pendingDropApp,
                 onAssignApp = { direction, pkg -> gestureSlotsStore.assignApp(index, direction, pkg) },
+                onAssignSpecial = { direction, special ->
+                    gestureSlotsStore.assignSpecial(index, direction, special)
+                    onRequestSpecialPermission(special)
+                },
                 onMoveApp = { from, pkg, to -> gestureSlotsStore.moveApp(index, from, pkg, to) },
                 onRemoveApp = { direction, pkg -> gestureSlotsStore.removeApp(index, direction, pkg) },
+                onClearDirection = { direction -> gestureSlotsStore.clearDirection(index, direction) },
                 onSetSlotIcon = { icon -> gestureSlotsStore.setSlotIcon(index, icon) },
                 onClearSlot = { gestureSlotsStore.clearSlot(index) },
                 onDismiss = ::closeModal,

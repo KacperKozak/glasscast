@@ -69,13 +69,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.adamglin.PhosphorIcons
 import com.adamglin.phosphoricons.Regular
+import com.adamglin.phosphoricons.regular.CalendarBlank
+import com.adamglin.phosphoricons.regular.ClipboardText
 import com.adamglin.phosphoricons.regular.Folder
+import com.adamglin.phosphoricons.regular.Users
 import dev.chrisbanes.haze.HazeState
 import dev.glasscast.app.core.LaunchableApp
 import dev.glasscast.app.core.icons.GestureSlot
 import dev.glasscast.app.core.icons.PhosphorCatalog
 import dev.glasscast.app.core.icons.PhosphorIcon
 import dev.glasscast.app.core.icons.SlotDirection
+import dev.glasscast.app.core.icons.SpecialDirectionType
 import dev.glasscast.app.ui.theme.GlassChip
 import dev.glasscast.app.ui.theme.GlassColors
 import dev.glasscast.app.ui.theme.GlassIconButton
@@ -94,6 +98,14 @@ private data class DragPayload(
     val pointerRoot: Offset = Offset.Zero,
 )
 
+private enum class EditorTrayMode { APPS, SPECIAL, ICON }
+
+internal fun specialDirectionIcon(type: SpecialDirectionType): ImageVector = when (type) {
+    SpecialDirectionType.FAVORITE_CONTACTS -> PhosphorIcons.Regular.Users
+    SpecialDirectionType.UPCOMING_EVENTS -> PhosphorIcons.Regular.CalendarBlank
+    SpecialDirectionType.RECENT_CLIPBOARD -> PhosphorIcons.Regular.ClipboardText
+}
+
 @Composable
 internal fun GestureSlotEditor(
     slot: GestureSlot,
@@ -104,8 +116,10 @@ internal fun GestureSlotEditor(
     hazeState: HazeState,
     pendingApp: LaunchableApp? = null,
     onAssignApp: (SlotDirection, String) -> Unit,
+    onAssignSpecial: (SlotDirection, SpecialDirectionType) -> Unit,
     onMoveApp: (SlotDirection, String, SlotDirection) -> Unit,
     onRemoveApp: (SlotDirection, String) -> Unit,
+    onClearDirection: (SlotDirection) -> Unit,
     onSetSlotIcon: (String?) -> Unit,
     onClearSlot: () -> Unit,
     onDismiss: () -> Unit,
@@ -114,7 +128,7 @@ internal fun GestureSlotEditor(
     val density = LocalDensity.current
 
     var selectedDir by remember { mutableStateOf(SlotDirection.CENTER) }
-    var pickingIcon by remember { mutableStateOf(false) }
+    var trayMode by remember { mutableStateOf(EditorTrayMode.APPS) }
     var searchQuery by remember { mutableStateOf("") }
     var dragging by remember { mutableStateOf<DragPayload?>(null) }
     var hoveredDir by remember { mutableStateOf<SlotDirection?>(null) }
@@ -147,8 +161,8 @@ internal fun GestureSlotEditor(
         }
     }
 
-    val filteredIcons = remember(searchQuery, pickingIcon) {
-        if (pickingIcon) PhosphorCatalog.search(searchQuery) else emptyList()
+    val filteredIcons = remember(searchQuery, trayMode) {
+        if (trayMode == EditorTrayMode.ICON) PhosphorCatalog.search(searchQuery) else emptyList()
     }
 
     fun canPlace(direction: SlotDirection, packageName: String): Boolean {
@@ -208,15 +222,19 @@ internal fun GestureSlotEditor(
         WireframeDropCell(
             direction = direction,
             chain = chain,
-            overrideIcon = if (direction == SlotDirection.CENTER) slotIcon else null,
+            special = slot.specialFor(direction),
             isSelected = selectedDir == direction,
             isHovered = hoveredDir == direction,
             modifier = modifier.onGloballyPositioned { dropRects[direction] = it.boundsInRoot() },
             onTap = {
                 selectedDir = direction
+                if (direction == SlotDirection.CENTER && trayMode == EditorTrayMode.SPECIAL) {
+                    trayMode = EditorTrayMode.APPS
+                }
                 if (pendingApp != null) assign(direction, pendingApp.packageName)
             },
             onRemove = { pkg -> onRemoveApp(direction, pkg) },
+            onClearSpecial = { onClearDirection(direction) },
             onDragStart = { app, root ->
                 dragging = app
                 moveDrag(root)
@@ -242,28 +260,54 @@ internal fun GestureSlotEditor(
                     .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                // Header
+                // Header with clickable Folder Icon on the left
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Column {
-                        Text(
-                            text = "Gesture Folder #${slot.index + 1}",
-                            color = GlassColors.TextPrimary,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = if (pendingApp != null) {
-                                "Drag ${pendingApp.label} into a direction or tap to place"
-                            } else {
-                                "Drag apps into directions or tap to assign"
-                            },
-                            color = if (pendingApp != null) GlassColors.Accent else GlassColors.TextMuted,
-                            fontSize = 12.sp,
-                        )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        val iconPicking = trayMode == EditorTrayMode.ICON
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .then(
+                                    if (iconPicking) Modifier.tintedGlass(GlassShapes.Tile, GlassColors.AccentSecondary)
+                                    else Modifier.glassSurface(GlassShapes.Tile, GlassColors.Card),
+                                )
+                                .clickable {
+                                    trayMode = if (iconPicking) EditorTrayMode.APPS else EditorTrayMode.ICON
+                                    searchQuery = ""
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = slotIcon ?: PhosphorIcons.Regular.Folder,
+                                contentDescription = "Change folder icon",
+                                tint = if (iconPicking) GlassColors.AccentSecondary else GlassColors.TextPrimary,
+                                modifier = Modifier.size(21.dp),
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = "Gesture Folder",
+                                color = GlassColors.TextPrimary,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = if (pendingApp != null) {
+                                    "Drag ${pendingApp.label} into a direction or tap to place"
+                                } else {
+                                    "Tap icon to change · drag or tap apps"
+                                },
+                                color = if (pendingApp != null) GlassColors.Accent else GlassColors.TextMuted,
+                                fontSize = 12.sp,
+                            )
+                        }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (!slot.isEmpty) {
@@ -303,7 +347,7 @@ internal fun GestureSlotEditor(
                     DropCell(SlotDirection.DOWN, Modifier.width(132.dp).height(64.dp))
                 }
 
-                // Mode Switch: Apps Tray vs Folder Icon Picker
+                // Mode Switch: Apps vs Special Direction Takeover (Folder Icon is toggled via top-left icon)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -311,24 +355,26 @@ internal fun GestureSlotEditor(
                 ) {
                     GlassChip(
                         label = "Apps (${selectedDir.symbol} ${selectedDir.label})",
-                        selected = !pickingIcon,
+                        selected = trayMode == EditorTrayMode.APPS,
                         compact = true,
                         onClick = {
-                            pickingIcon = false
+                            trayMode = EditorTrayMode.APPS
                             searchQuery = ""
                         },
                     )
+                    val specialDir = if (selectedDir == SlotDirection.CENTER) SlotDirection.UP else selectedDir
                     GlassChip(
-                        label = "Folder Icon",
-                        selected = pickingIcon,
+                        label = "Special (${specialDir.symbol} ${specialDir.label})",
+                        selected = trayMode == EditorTrayMode.SPECIAL,
                         accent = GlassColors.AccentSecondary,
                         compact = true,
                         onClick = {
-                            pickingIcon = true
+                            if (selectedDir == SlotDirection.CENTER) selectedDir = SlotDirection.UP
+                            trayMode = EditorTrayMode.SPECIAL
                             searchQuery = ""
                         },
                     )
-                    if (pickingIcon && slot.iconId != null) {
+                    if (trayMode == EditorTrayMode.ICON && slot.iconId != null) {
                         GlassChip(
                             label = "Auto",
                             compact = true,
@@ -337,90 +383,144 @@ internal fun GestureSlotEditor(
                     }
                 }
 
-                // Compact Search Input
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .glassSurface(GlassShapes.Pill, GlassColors.Card)
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Rounded.Search, null, tint = GlassColors.TextMuted, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Box(Modifier.weight(1f)) {
-                        if (searchQuery.isEmpty()) {
-                            Text(
-                                text = if (pickingIcon) "Search Phosphor icons…" else "Filter apps to drag or tap…",
-                                color = GlassColors.TextMuted,
-                                fontSize = 13.sp,
+                // Compact Search Input (shown for Apps and Folder Icon picker)
+                if (trayMode != EditorTrayMode.SPECIAL) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .glassSurface(GlassShapes.Pill, GlassColors.Card)
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.Search, null, tint = GlassColors.TextMuted, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Box(Modifier.weight(1f)) {
+                            if (searchQuery.isEmpty()) {
+                                Text(
+                                    text = if (trayMode == EditorTrayMode.ICON) "Search Phosphor icons…" else "Filter apps to drag or tap…",
+                                    color = GlassColors.TextMuted,
+                                    fontSize = 13.sp,
+                                )
+                            }
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                singleLine = true,
+                                textStyle = TextStyle(color = GlassColors.TextPrimary, fontSize = 13.sp),
+                                cursorBrush = SolidColor(GlassColors.Accent),
+                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
-                        BasicTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            singleLine = true,
-                            textStyle = TextStyle(color = GlassColors.TextPrimary, fontSize = 13.sp),
-                            cursorBrush = SolidColor(GlassColors.Accent),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
                     }
                 }
 
-                // Tray: Draggable Apps OR Phosphor Icon Grid
-                if (!pickingIcon) {
-                    LazyRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(vertical = 2.dp),
-                    ) {
-                        items(filteredApps, key = { it.packageName }) { app ->
-                            DraggableTrayAppTile(
-                                app = app,
-                                icon = iconFor(app),
-                                onTap = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    assign(selectedDir, app.packageName)
-                                },
-                                onDragStart = { root ->
-                                    dragging = DragPayload(app.packageName, app.label, iconFor(app), app.icon)
-                                    moveDrag(root)
-                                },
-                                onDragMove = ::moveDrag,
-                                onDragEnd = ::finishDrag,
-                                onDragCancel = ::cancelDrag,
-                            )
+                // Tray: Draggable Apps, Special Modules, OR Phosphor Icon Grid
+                when (trayMode) {
+                    EditorTrayMode.APPS -> {
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(vertical = 2.dp),
+                        ) {
+                            items(filteredApps, key = { it.packageName }) { app ->
+                                DraggableTrayAppTile(
+                                    app = app,
+                                    icon = iconFor(app),
+                                    onTap = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        assign(selectedDir, app.packageName)
+                                    },
+                                    onDragStart = { root ->
+                                        dragging = DragPayload(app.packageName, app.label, iconFor(app), app.icon)
+                                        moveDrag(root)
+                                    },
+                                    onDragMove = ::moveDrag,
+                                    onDragEnd = ::finishDrag,
+                                    onDragCancel = ::cancelDrag,
+                                )
+                            }
                         }
                     }
-                } else {
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(6),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 156.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        items(filteredIcons, key = { it.id }) { icon: PhosphorIcon ->
-                            val isChosen = slot.iconId == icon.id
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .then(
-                                        if (isChosen) Modifier.tintedGlass(GlassShapes.Tile, GlassColors.AccentSecondary)
-                                        else Modifier.glassSurface(GlassShapes.Tile, GlassColors.Card),
+                    EditorTrayMode.SPECIAL -> {
+                        val targetDir = if (selectedDir == SlotDirection.CENTER) SlotDirection.UP else selectedDir
+                        val activeSpecial = slot.specialFor(targetDir)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            SpecialDirectionType.entries.forEach { special ->
+                                val chosen = activeSpecial == special
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .then(
+                                            if (chosen) Modifier.tintedGlass(GlassShapes.Tile, GlassColors.AccentSecondary)
+                                            else Modifier.glassSurface(GlassShapes.Tile, GlassColors.Card),
+                                        )
+                                        .clickable {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onAssignSpecial(targetDir, special)
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 12.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = specialDirectionIcon(special),
+                                        contentDescription = special.label,
+                                        tint = if (chosen) GlassColors.AccentSecondary else GlassColors.TextPrimary,
+                                        modifier = Modifier.size(22.dp),
                                     )
-                                    .clickable {
-                                        onSetSlotIcon(icon.id)
-                                        pickingIcon = false
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = icon.vector,
-                                    contentDescription = icon.label,
-                                    tint = if (isChosen) GlassColors.AccentSecondary else GlassColors.TextPrimary,
-                                    modifier = Modifier.size(20.dp),
-                                )
+                                    Text(
+                                        text = special.label,
+                                        color = GlassColors.TextPrimary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        text = special.subtitle,
+                                        color = GlassColors.TextMuted,
+                                        fontSize = 9.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    EditorTrayMode.ICON -> {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(6),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 156.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            items(filteredIcons, key = { it.id }) { icon: PhosphorIcon ->
+                                val isChosen = slot.iconId == icon.id
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .then(
+                                            if (isChosen) Modifier.tintedGlass(GlassShapes.Tile, GlassColors.AccentSecondary)
+                                            else Modifier.glassSurface(GlassShapes.Tile, GlassColors.Card),
+                                        )
+                                        .clickable {
+                                            onSetSlotIcon(icon.id)
+                                            trayMode = EditorTrayMode.APPS
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = icon.vector,
+                                        contentDescription = icon.label,
+                                        tint = if (isChosen) GlassColors.AccentSecondary else GlassColors.TextPrimary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -468,12 +568,13 @@ internal fun GestureSlotEditor(
 private fun WireframeDropCell(
     direction: SlotDirection,
     chain: List<DragPayload>,
-    overrideIcon: ImageVector?,
+    special: SpecialDirectionType?,
     isSelected: Boolean,
     isHovered: Boolean,
     modifier: Modifier,
     onTap: () -> Unit,
     onRemove: (String) -> Unit,
+    onClearSpecial: () -> Unit,
     onDragStart: (DragPayload, Offset) -> Unit,
     onDragMove: (Offset) -> Unit,
     onDragEnd: () -> Unit,
@@ -486,7 +587,7 @@ private fun WireframeDropCell(
             .glassSurface(GlassShapes.Tile, GlassColors.Card)
             .border(
                 width = 1.dp,
-                color = if (chain.isEmpty()) Color(0x24FFFFFF) else Color.Transparent,
+                color = if (chain.isEmpty() && special == null) Color(0x24FFFFFF) else Color.Transparent,
                 shape = GlassShapes.Tile,
             )
     }
@@ -501,13 +602,44 @@ private fun WireframeDropCell(
             .padding(horizontal = 5.dp, vertical = 5.dp),
     ) {
         Text(
-            text = if (!isCenter && chain.isNotEmpty()) "${direction.symbol} ${chain.size}/${direction.maxApps}"
-                else direction.symbol,
+            text = when {
+                isCenter -> "Tap"
+                special != null -> direction.symbol
+                chain.isNotEmpty() -> "${direction.symbol} ${chain.size}/${direction.maxApps}"
+                else -> direction.symbol
+            },
             color = if (isHovered) GlassColors.Accent else GlassColors.TextMuted,
             fontSize = 10.sp,
             modifier = Modifier.align(Alignment.TopStart).padding(start = 3.dp),
         )
         when {
+            special != null -> {
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Icon(
+                        imageVector = specialDirectionIcon(special),
+                        contentDescription = special.label,
+                        tint = GlassColors.AccentSecondary,
+                        modifier = Modifier.size(19.dp),
+                    )
+                    Text(
+                        text = special.label,
+                        color = GlassColors.TextPrimary.copy(alpha = 0.92f),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+                RemoveAppButton(
+                    label = special.label,
+                    onRemove = onClearSpecial,
+                    modifier = Modifier.align(Alignment.TopEnd).size(16.dp)
+                        .clip(CircleShape).background(Color(0x33FFFFFF)),
+                )
+            }
             centerApp != null -> {
                 Column(
                     modifier = Modifier.align(Alignment.Center)
@@ -522,11 +654,11 @@ private fun WireframeDropCell(
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     LauncherAppIcon(
-                        bitmap = if (overrideIcon != null) null else centerApp.bitmap,
-                        fallback = overrideIcon ?: centerApp.icon,
+                        bitmap = centerApp.bitmap,
+                        fallback = centerApp.icon,
                         label = centerApp.label,
                         tint = tint,
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(24.dp),
                     )
                     Text(
                         text = centerApp.label,

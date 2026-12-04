@@ -1,6 +1,8 @@
 package dev.glasscast.app.launcher
 
+import android.Manifest
 import android.content.ComponentName
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.graphics.Rect
@@ -10,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Message
 import android.os.Parcelable
+import android.provider.CalendarContract
 import android.provider.Settings
 import android.view.SurfaceControl
 import android.view.WindowManager
@@ -18,13 +21,24 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.lifecycleScope
 import dev.glasscast.app.GlassCastApp
+import dev.glasscast.app.core.FavoriteContact
+import dev.glasscast.app.core.UpcomingEvent
+import dev.glasscast.app.core.icons.SpecialDirectionType
 import dev.glasscast.app.ui.theme.GlassCastTheme
 import kotlinx.coroutines.launch
 
 class LauncherActivity : ComponentActivity() {
     private val iconBounds = mutableMapOf<String, Rect>()
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            lifecycleScope.launch { GlassCastApp.instance.specialDataRepository.refresh() }
+        }
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -42,6 +56,10 @@ class LauncherActivity : ComponentActivity() {
                     iconMapper = app.appIconMapper,
                     favoritesStore = app.favoritesStore,
                     gestureSlotsStore = app.gestureSlotsStore,
+                    specialDataRepository = app.specialDataRepository,
+                    onRequestSpecialPermission = ::requestSpecialPermission,
+                    onOpenContact = ::openContact,
+                    onOpenEvent = ::openEvent,
                     onUpdateIconBounds = { bounds ->
                         iconBounds.clear()
                         iconBounds.putAll(bounds)
@@ -117,7 +135,46 @@ class LauncherActivity : ComponentActivity() {
         lifecycleScope.launch {
             app.appRepository.refresh()
             app.favoritesStore.seedIfNeeded(app.appRepository.apps.value)
+            app.specialDataRepository.refresh()
         }
+    }
+
+    private fun requestSpecialPermission(special: SpecialDirectionType) {
+        val repo = GlassCastApp.instance.specialDataRepository
+        when (special) {
+            SpecialDirectionType.FAVORITE_CONTACTS -> {
+                if (!repo.hasContactsPermission()) {
+                    permissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                } else {
+                    lifecycleScope.launch { repo.refresh() }
+                }
+            }
+            SpecialDirectionType.UPCOMING_EVENTS -> {
+                if (!repo.hasCalendarPermission()) {
+                    permissionLauncher.launch(Manifest.permission.READ_CALENDAR)
+                } else {
+                    lifecycleScope.launch { repo.refresh() }
+                }
+            }
+            SpecialDirectionType.RECENT_CLIPBOARD -> Unit
+        }
+    }
+
+    private fun openContact(contact: FavoriteContact) {
+        val intent = if (!contact.phoneNumber.isNullOrBlank()) {
+            Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(contact.phoneNumber)}"))
+        } else {
+            Intent(Intent.ACTION_VIEW, contact.lookupUri)
+        }
+        runCatching { startActivity(intent) }
+    }
+
+    private fun openEvent(event: UpcomingEvent) {
+        val uri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, event.eventId)
+        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+            putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, event.startMillis)
+        }
+        runCatching { startActivity(intent) }
     }
 
     private fun updateWallpaperBlur(progress: Float) {

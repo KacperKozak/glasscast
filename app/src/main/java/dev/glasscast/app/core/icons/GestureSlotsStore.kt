@@ -37,12 +37,24 @@ enum class SlotDirection(val key: String, val symbol: String, val label: String)
     }
 }
 
+enum class SpecialDirectionType(val key: String, val label: String, val subtitle: String) {
+    FAVORITE_CONTACTS("contacts", "Contacts", "Favorite contacts to call"),
+    UPCOMING_EVENTS("events", "Events", "Next calendar events"),
+    RECENT_CLIPBOARD("clipboard", "Clipboard", "Recent copied items"),
+    ;
+
+    companion object {
+        fun fromKey(key: String): SpecialDirectionType? = entries.firstOrNull { it.key == key }
+    }
+}
+
 data class GestureSlot(
     val index: Int,
     val iconId: String? = null,
     val chains: Map<SlotDirection, List<String>> = emptyMap(),
+    val specials: Map<SlotDirection, SpecialDirectionType> = emptyMap(),
 ) {
-    val isEmpty: Boolean get() = chains.values.all { it.isEmpty() }
+    val isEmpty: Boolean get() = chains.values.all { it.isEmpty() } && specials.isEmpty()
     val centerPackage: String? get() = chains[SlotDirection.CENTER]?.firstOrNull()
     val primaryPackage: String?
         get() = centerPackage
@@ -53,10 +65,14 @@ data class GestureSlot(
 
     fun appsFor(direction: SlotDirection): List<String> = chains[direction].orEmpty()
 
+    fun specialFor(direction: SlotDirection): SpecialDirectionType? = specials[direction]
+
     fun allPackages(): List<String> = chains.values.flatten().distinct()
 
     fun hasDirectionalApps(): Boolean =
-        SlotDirection.entries.any { it != SlotDirection.CENTER && appsFor(it).isNotEmpty() }
+        SlotDirection.entries.any {
+            it != SlotDirection.CENTER && (appsFor(it).isNotEmpty() || specials[it] != null)
+        }
 }
 
 /**
@@ -105,7 +121,20 @@ class GestureSlotsStore(context: Context) {
                 val existing = slot.appsFor(direction).filterNot { it == packageName }
                 (existing + packageName).take(direction.maxApps)
             }
-            slot.copy(chains = slot.chains + (direction to nextList))
+            slot.copy(
+                chains = slot.chains + (direction to nextList),
+                specials = slot.specials - direction,
+            )
+        }
+    }
+
+    fun assignSpecial(slotIndex: Int, direction: SlotDirection, special: SpecialDirectionType) {
+        if (direction == SlotDirection.CENTER) return
+        updateSlot(slotIndex) { slot ->
+            slot.copy(
+                chains = slot.chains - direction,
+                specials = slot.specials + (direction to special),
+            )
         }
     }
 
@@ -122,7 +151,7 @@ class GestureSlotsStore(context: Context) {
                 (slot.appsFor(to).filterNot { it == packageName } + packageName).take(to.maxApps)
             }
             nextChains[to] = updatedTo
-            slot.copy(chains = nextChains)
+            slot.copy(chains = nextChains, specials = slot.specials - to)
         }
     }
 
@@ -132,17 +161,19 @@ class GestureSlotsStore(context: Context) {
             val nextChains = if (remaining.isEmpty()) slot.chains - direction else slot.chains + (direction to remaining)
             slot.copy(
                 chains = nextChains,
-                iconId = if (nextChains.isEmpty()) null else slot.iconId,
+                iconId = if (nextChains.isEmpty() && slot.specials.isEmpty()) null else slot.iconId,
             )
         }
     }
 
     fun clearDirection(slotIndex: Int, direction: SlotDirection) {
         updateSlot(slotIndex) { slot ->
-            val next = slot.chains - direction
+            val nextChains = slot.chains - direction
+            val nextSpecials = slot.specials - direction
             slot.copy(
-                chains = next,
-                iconId = if (next.isEmpty()) null else slot.iconId,
+                chains = nextChains,
+                specials = nextSpecials,
+                iconId = if (nextChains.isEmpty() && nextSpecials.isEmpty()) null else slot.iconId,
             )
         }
     }
@@ -201,6 +232,13 @@ class GestureSlotsStore(context: Context) {
                     }
                 }
                 obj.put("apps", appsObj)
+                if (slot.specials.isNotEmpty()) {
+                    val specialsObj = JSONObject()
+                    slot.specials.forEach { (dir, special) ->
+                        specialsObj.put(dir.key, special.key)
+                    }
+                    obj.put("specials", specialsObj)
+                }
                 arr.put(obj)
             }
             return arr.toString()
@@ -231,7 +269,19 @@ class GestureSlotsStore(context: Context) {
                             if (pkgs.isNotEmpty()) chains[dir] = pkgs
                         }
                     }
-                    map[idx] = GestureSlot(index = idx, iconId = iconId, chains = chains)
+                    val specialsObj = obj.optJSONObject("specials")
+                    val specials = mutableMapOf<SlotDirection, SpecialDirectionType>()
+                    if (specialsObj != null) {
+                        val keys = specialsObj.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            val dir = SlotDirection.fromKey(k)?.takeIf { it != SlotDirection.CENTER } ?: continue
+                            val special = SpecialDirectionType.fromKey(specialsObj.optString(k)) ?: continue
+                            specials[dir] = special
+                            chains.remove(dir)
+                        }
+                    }
+                    map[idx] = GestureSlot(index = idx, iconId = iconId, chains = chains, specials = specials)
                 }
             }
             val total = maxOf(minCount, (map.keys.maxOrNull() ?: -1) + 1)

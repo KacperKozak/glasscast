@@ -45,6 +45,27 @@ class GestureSlotsStoreTest {
     }
 
     @Test
+    fun serializeAndDeserializeSpecialDirectionsRoundTrip() {
+        val original = listOf(
+            GestureSlot(
+                index = 0,
+                iconId = "phone",
+                chains = mapOf(SlotDirection.CENTER to listOf("com.google.android.dialer")),
+                specials = mapOf(
+                    SlotDirection.UP to SpecialDirectionType.FAVORITE_CONTACTS,
+                    SlotDirection.RIGHT to SpecialDirectionType.UPCOMING_EVENTS,
+                ),
+            ),
+        )
+        val json = GestureSlotsStore.serializeSlots(original)
+        val parsed = GestureSlotsStore.deserializeSlots(json, minCount = 2)
+
+        assertEquals(SpecialDirectionType.FAVORITE_CONTACTS, parsed[0].specialFor(SlotDirection.UP))
+        assertEquals(SpecialDirectionType.UPCOMING_EVENTS, parsed[0].specialFor(SlotDirection.RIGHT))
+        assertNull(parsed[0].specialFor(SlotDirection.LEFT))
+    }
+
+    @Test
     fun gridPresetsHaveExpectedSlotCounts() {
         assertEquals(4, GridPreset.ONE_BY_FOUR.slotCount)
         assertEquals(6, GridPreset.TWO_BY_THREE.slotCount)

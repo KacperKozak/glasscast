@@ -4,6 +4,7 @@ import android.app.Application
 import dev.glasscast.app.core.AppRepository
 import dev.glasscast.app.core.ClipboardStore
 import dev.glasscast.app.core.SnippetStore
+import dev.glasscast.app.core.SpecialDataRepository
 import dev.glasscast.app.core.ai.AiProvider
 import dev.glasscast.app.core.ai.AiSettingsStore
 import dev.glasscast.app.core.icons.AppIconMapper
@@ -29,6 +30,8 @@ class GlassCastApp : Application() {
         private set
     lateinit var gestureSlotsStore: GestureSlotsStore
         private set
+    lateinit var specialDataRepository: SpecialDataRepository
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -41,6 +44,7 @@ class GlassCastApp : Application() {
         appIconMapper = AppIconMapper(this)
         favoritesStore = FavoritesStore(this)
         gestureSlotsStore = GestureSlotsStore(this)
+        specialDataRepository = SpecialDataRepository(this)
     }
 
     companion object {

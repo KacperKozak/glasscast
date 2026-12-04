@@ -92,6 +92,7 @@ import dev.glasscast.app.core.LaunchableApp
 import dev.glasscast.app.core.icons.GestureSlot
 import dev.glasscast.app.core.icons.GridPreset
 import dev.glasscast.app.core.icons.SlotDirection
+import dev.glasscast.app.core.icons.SpecialDirectionType
 import dev.glasscast.app.ui.theme.GlassColors
 import dev.glasscast.app.ui.theme.GlassIconButton
 import dev.glasscast.app.ui.theme.GlassPill
@@ -118,6 +119,14 @@ private const val SlotHoldMillis = 420L
 private const val SlotFlickMillis = 190L
 private const val ChainRevealDelayMillis = 135L
 
+internal data class SpecialGestureItem(
+    val label: String,
+    val badgeText: String? = null,
+    val bitmap: ImageBitmap? = null,
+    val icon: ImageVector? = null,
+    val onTrigger: () -> Unit,
+)
+
 @Composable
 internal fun LauncherHome(
     gridPreset: GridPreset,
@@ -126,6 +135,7 @@ internal fun LauncherHome(
     iconFor: (LaunchableApp) -> ImageVector,
     hasIconOverride: (LaunchableApp) -> Boolean,
     slotIconFor: (GestureSlot) -> ImageVector?,
+    specialItemsFor: (SpecialDirectionType) -> List<SpecialGestureItem>,
     onLaunch: (LaunchableApp, Rect?) -> Unit,
     onEditSlot: (Int) -> Unit,
     onReportSlotBounds: (Int, GestureSlot, Rect) -> Unit,
@@ -184,7 +194,7 @@ internal fun LauncherHome(
         ) {
             GestureSlotsCluster(
                 gridPreset, slots, appsByPackage, iconFor, slotIconFor,
-                rootSize,
+                specialItemsFor, rootSize,
                 onLaunch, onEditSlot, onReportSlotBounds,
                 onDrag = { drag = it },
                 modifier = Modifier.graphicsLayer { alpha = clusterAlpha },
@@ -203,7 +213,7 @@ internal fun LauncherHome(
                 DirectionalPreview(
                     slot, active, centerIcon,
                     centerApp?.takeUnless(hasIconOverride)?.icon,
-                    appsByPackage, iconFor, hasIconOverride, Modifier.matchParentSize(),
+                    appsByPackage, iconFor, hasIconOverride, specialItemsFor, Modifier.matchParentSize(),
                 )
             }
         }
@@ -686,6 +696,7 @@ private fun GestureSlotsCluster(
     appsByPackage: Map<String, LaunchableApp>,
     iconFor: (LaunchableApp) -> ImageVector,
     slotIconFor: (GestureSlot) -> ImageVector?,
+    specialItemsFor: (SpecialDirectionType) -> List<SpecialGestureItem>,
     rootSize: IntSize,
     onLaunch: (LaunchableApp, Rect?) -> Unit,
     onEditSlot: (Int) -> Unit,
@@ -730,6 +741,7 @@ private fun GestureSlotsCluster(
                                 cellSize = cellSize,
                                 iconSize = iconSize,
                                 rootSize = rootSize,
+                                specialItemsFor = specialItemsFor,
                                 onDrag = onDrag,
                                 onLaunch = { pkg, bounds ->
                                     pkg?.let(appsByPackage::get)?.let { onLaunch(it, bounds) }
@@ -755,6 +767,7 @@ private fun GestureSlotTile(
     cellSize: Dp,
     iconSize: Dp,
     rootSize: IntSize,
+    specialItemsFor: (SpecialDirectionType) -> List<SpecialGestureItem>,
     onDrag: (SlotDrag?) -> Unit,
     onLaunch: (String?, Rect?) -> Unit,
     onEdit: () -> Unit,
@@ -772,6 +785,7 @@ private fun GestureSlotTile(
     )
     val launchPulse = remember { Animatable(0f) }
     val currentRootSize by rememberUpdatedState(rootSize)
+    val specialItemsProvider by rememberUpdatedState(specialItemsFor)
     val dragCallback by rememberUpdatedState(onDrag)
     val launchCallback by rememberUpdatedState(onLaunch)
     val editCallback by rememberUpdatedState(onEdit)
@@ -908,7 +922,12 @@ private fun GestureSlotTile(
                                         tracker.calculateVelocity().let {
                                             Offset(it.x, it.y).axisProjection(direction) > flickThreshold
                                         })
-                                val appsCount = slot.appsFor(direction).size
+                                val specialType = slot.specialFor(direction)
+                                val appsCount = if (specialType != null) {
+                                    specialItemsProvider(specialType).size
+                                } else {
+                                    slot.appsFor(direction).size
+                                }
                                 val edgePad = 24.dp.toPx()
                                 val availablePx = when (direction) {
                                     SlotDirection.UP -> (slotCenterInRoot.y - edgePad).coerceAtLeast(dragSlop)
@@ -961,8 +980,20 @@ private fun GestureSlotTile(
                             }
                             if (!change.pressed) {
                                 pullTarget = Offset.Zero
-                                val pkg = aim?.let { slot.appsFor(it.direction).getOrNull(it.stepIndex) }
+                                val specialItem = aim?.let { a ->
+                                    slot.specialFor(a.direction)?.let { type ->
+                                        specialItemsProvider(type).getOrNull(a.stepIndex)
+                                    }
+                                }
+                                val pkg = if (specialItem == null) {
+                                    aim?.let { slot.appsFor(it.direction).getOrNull(it.stepIndex) }
+                                } else null
                                 when {
+                                    specialItem != null -> {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        pulseCallback()
+                                        specialItem.onTrigger()
+                                    }
                                     pkg != null -> {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         pulseCallback()
@@ -1072,6 +1103,8 @@ private data class PreviewItem(
     val label: String,
     val icon: ImageVector,
     val bitmap: ImageBitmap?,
+    val badgeText: String? = null,
+    val circularBitmap: Boolean = false,
 )
 
 @Composable
@@ -1083,18 +1116,33 @@ private fun DirectionalPreview(
     appsByPackage: Map<String, LaunchableApp>,
     iconFor: (LaunchableApp) -> ImageVector,
     hasIconOverride: (LaunchableApp) -> Boolean,
+    specialItemsFor: (SpecialDirectionType) -> List<SpecialGestureItem>,
     modifier: Modifier,
 ) {
     val lockedDirection = drag.aim?.direction
     val items = if (lockedDirection != null) {
-        slot.appsFor(lockedDirection).mapIndexed { index, pkg ->
-            val app = appsByPackage[pkg]
-            PreviewItem(
-                SlotAim(lockedDirection, index),
-                app?.label ?: pkg,
-                app?.let(iconFor) ?: PhosphorIcons.Regular.Folder,
-                app?.takeUnless(hasIconOverride)?.icon,
-            )
+        val specialType = slot.specialFor(lockedDirection)
+        if (specialType != null) {
+            specialItemsFor(specialType).mapIndexed { index, specialItem ->
+                PreviewItem(
+                    aim = SlotAim(lockedDirection, index),
+                    label = specialItem.label,
+                    icon = specialItem.icon ?: specialDirectionIcon(specialType),
+                    bitmap = specialItem.bitmap,
+                    badgeText = specialItem.badgeText,
+                    circularBitmap = true,
+                )
+            }
+        } else {
+            slot.appsFor(lockedDirection).mapIndexed { index, pkg ->
+                val app = appsByPackage[pkg]
+                PreviewItem(
+                    SlotAim(lockedDirection, index),
+                    app?.label ?: pkg,
+                    app?.let(iconFor) ?: PhosphorIcons.Regular.Folder,
+                    app?.takeUnless(hasIconOverride)?.icon,
+                )
+            }
         }
     } else {
         emptyList()
@@ -1136,13 +1184,33 @@ private fun DirectionalPreview(
                         .then(if (active) Modifier.tintedGlass(GlassShapes.Pill, GlassColors.Accent) else Modifier),
                     contentAlignment = Alignment.Center,
                 ) {
-                    LauncherAppIcon(
-                        item.bitmap,
-                        item.icon,
-                        modifier = Modifier.size(if (item.bitmap == null) 26.dp else 36.dp),
-                        label = item.label,
-                        tint = if (active) GlassColors.Accent else GlassColors.TextPrimary,
-                    )
+                    when {
+                        item.bitmap != null && item.circularBitmap -> {
+                            Image(
+                                bitmap = item.bitmap,
+                                contentDescription = item.label,
+                                modifier = Modifier.size(38.dp).clip(CircleShape),
+                            )
+                        }
+                        item.badgeText != null -> {
+                            Text(
+                                text = item.badgeText,
+                                color = if (active) GlassColors.Accent else GlassColors.TextPrimary,
+                                fontSize = if (item.badgeText.length <= 2) 14.sp else 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
+                        }
+                        else -> {
+                            LauncherAppIcon(
+                                item.bitmap,
+                                item.icon,
+                                modifier = Modifier.size(if (item.bitmap == null) 26.dp else 36.dp),
+                                label = item.label,
+                                tint = if (active) GlassColors.Accent else GlassColors.TextPrimary,
+                            )
+                        }
+                    }
                 }
             }
             if (activeIndex >= 0) {
