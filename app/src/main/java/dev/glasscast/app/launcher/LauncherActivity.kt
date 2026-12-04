@@ -25,6 +25,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.lifecycleScope
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import dev.glasscast.app.GlassCastApp
 import dev.glasscast.app.core.FavoriteContact
 import dev.glasscast.app.core.UpcomingEvent
@@ -32,10 +34,15 @@ import dev.glasscast.app.core.icons.SpecialDirectionType
 import dev.glasscast.app.ui.theme.GlassCastTheme
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.function.Consumer
 import kotlinx.coroutines.launch
 
 class LauncherActivity : ComponentActivity() {
     private val iconBounds = mutableMapOf<String, Rect>()
+
+    /** Whether the system can blur the wallpaper behind us; Settings thickens its scrim when not. */
+    private var crossWindowBlur by mutableStateOf(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+    private val blurListener = Consumer<Boolean> { crossWindowBlur = it }
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
@@ -48,6 +55,10 @@ class LauncherActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         updateWallpaperBlur(progress = 0f)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // Invoked immediately with the current value, then on every change (battery saver, tunneling).
+            windowManager.addCrossWindowBlurEnabledListener(blurListener)
+        }
         val app = GlassCastApp.instance
 
         setContent {
@@ -58,6 +69,7 @@ class LauncherActivity : ComponentActivity() {
                     clipboardStore = app.clipboardStore,
                     snippetStore = app.snippetStore,
                     aiSettingsStore = app.aiSettingsStore,
+                    appearanceStore = app.appearanceStore,
                     iconMapper = app.appIconMapper,
                     favoritesStore = app.favoritesStore,
                     gestureSlotsStore = app.gestureSlotsStore,
@@ -86,6 +98,8 @@ class LauncherActivity : ComponentActivity() {
                     onOpenHomeSettings = {
                         startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
                     },
+                    onOpenWallpaperPicker = ::openWallpaperPicker,
+                    crossWindowBlur = crossWindowBlur,
                     onOpenUrl = { url ->
                         runCatching {
                             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
@@ -96,6 +110,21 @@ class LauncherActivity : ComponentActivity() {
                     },
                 )
             }
+        }
+    }
+
+    override fun onDestroy() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            windowManager.removeCrossWindowBlurEnabledListener(blurListener)
+        }
+        super.onDestroy()
+    }
+
+    private fun openWallpaperPicker() {
+        runCatching {
+            startActivity(Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), "Wallpaper"))
+        }.onFailure {
+            Toast.makeText(this, "No wallpaper picker available", Toast.LENGTH_SHORT).show()
         }
     }
 

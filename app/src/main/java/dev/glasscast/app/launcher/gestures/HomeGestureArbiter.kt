@@ -206,8 +206,11 @@ fun Modifier.homeGestures(
             }
 
             if (longPressFired) {
-                consumeUntilAllUp()
-                longPressLifted?.invoke()
+                try {
+                    consumeUntilAllUp()
+                } finally {
+                    longPressLifted?.invoke()
+                }
             }
         }
     }

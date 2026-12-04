@@ -23,7 +23,13 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect as ComposeRect
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
@@ -42,8 +48,10 @@ import dev.glasscast.app.core.icons.GestureSlotsStore
 import dev.glasscast.app.core.icons.PhosphorCatalog
 import dev.glasscast.app.core.icons.SlotDirection
 import dev.glasscast.app.core.icons.SpecialDirectionType
+import dev.glasscast.app.core.settings.AppearanceStore
 import dev.glasscast.app.launcher.gestures.homeGestures
 import dev.glasscast.app.launcher.home.LauncherHome
+import dev.glasscast.app.launcher.settings.SettingsCanvas
 import dev.glasscast.app.launcher.special.rememberSpecialItemsSource
 import dev.glasscast.app.launcher.special.specialItemsFor
 import dev.glasscast.app.launcher.state.HomeIconBounds
@@ -69,6 +77,7 @@ fun LauncherScreen(
     clipboardStore: ClipboardStore,
     snippetStore: SnippetStore,
     aiSettingsStore: AiSettingsStore,
+    appearanceStore: AppearanceStore,
     iconMapper: AppIconMapper,
     favoritesStore: FavoritesStore,
     gestureSlotsStore: GestureSlotsStore,
@@ -85,6 +94,8 @@ fun LauncherScreen(
     onOpenImeSettings: () -> Unit,
     onOpenImePicker: () -> Unit,
     onOpenHomeSettings: () -> Unit,
+    onOpenWallpaperPicker: () -> Unit,
+    crossWindowBlur: Boolean,
     onOpenUrl: (String) -> Unit,
     onToast: (String) -> Unit,
 ) {
@@ -115,6 +126,7 @@ fun LauncherScreen(
     val searchHaze = rememberHazeState()
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
+    val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val controller = rememberLauncherController()
     val occupiedRegions = remember { OccupiedRegions() }
@@ -173,6 +185,7 @@ fun LauncherScreen(
                 "home_settings" -> onOpenHomeSettings()
             }
         },
+        onOpenSettings = { controller.openSettings() },
         onOpenUrl = onOpenUrl,
     )
 
@@ -206,9 +219,20 @@ fun LauncherScreen(
                 },
                 onCloseSearch = ::closeSearch,
                 onExpandNotifications = onExpandNotifications,
+                onEmptySpaceLongPress = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    controller.openSettings(awaitFingerLift = true)
+                },
+                onLongPressFingerLifted = controller::onLongPressFingerLifted,
             ),
     ) {
-        Box(Modifier.fillMaxSize().hazeSource(homeHaze).background(HomeVignette)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .hazeSource(homeHaze)
+                .background(HomeVignette)
+                .then(if (controller.isIdle) Modifier.openSettingsAction(controller::openSettings) else Modifier),
+        ) {
             LauncherHome(
                 gridPreset = gridPreset,
                 slots = slots,
@@ -248,7 +272,8 @@ fun LauncherScreen(
                 onEditSlot = { controller.openFolderEdit(it) },
                 onReportSlotBounds = { index, _, bounds -> iconBounds.report(index, bounds) },
                 onOpenSearch = { controller.settleSearch(open = true) },
-                onOpenSettings = { controller.openSettings() },
+                settingsProgress = { controller.settingsProgress.value },
+                editProgress = { controller.editProgress.value },
                 occupiedRegions = occupiedRegions,
                 modifier = Modifier.homeBehindOverlays(controller),
             )
@@ -279,23 +304,31 @@ fun LauncherScreen(
         }
 
         if (controller.settingsVisible) {
-            LauncherSettingsLayer(
+            SettingsCanvas(
                 controller = controller,
                 aiSettingsStore = aiSettingsStore,
+                appearanceStore = appearanceStore,
                 gestureSlotsStore = gestureSlotsStore,
-                hazeState = homeHaze,
-                keyboardEnabled = isImeEnabled(),
-                onClose = ::closeModal,
-                onOpenImeSettings = onOpenImeSettings,
-                onOpenImePicker = onOpenImePicker,
+                crossWindowBlur = crossWindowBlur,
+                isKeyboardEnabled = isImeEnabled,
+                hasContactsPermission = specialDataRepository::hasContactsPermission,
+                hasCalendarPermission = specialDataRepository::hasCalendarPermission,
+                onRequestPermission = onRequestSpecialPermission,
+                onEditFolders = {
+                    hideKeyboard()
+                    controller.openFolderEdit(0)
+                },
+                onOpenWallpaper = onOpenWallpaperPicker,
                 onOpenHomeSettings = onOpenHomeSettings,
+                onOpenImePicker = onOpenImePicker,
+                onOpenImeSettings = onOpenImeSettings,
+                onClose = ::closeModal,
             )
         }
 
         controller.optionsApp?.let { app ->
             LauncherAppOptionsLayer(
                 app = app,
-                hazeState = if (searchOpen) searchHaze else homeHaze,
                 favoritesStore = favoritesStore,
                 iconMapper = iconMapper,
                 onToast = onToast,
@@ -303,4 +336,18 @@ fun LauncherScreen(
             )
         }
     }
+}
+
+/**
+ * Long-press on empty Home space has no TalkBack equivalent, so Home's root exposes it as a custom
+ * action; the description makes that root a focusable stop where the action can be reached.
+ */
+private fun Modifier.openSettingsAction(openSettings: () -> Unit): Modifier = semantics {
+    contentDescription = "Home screen"
+    customActions = listOf(
+        CustomAccessibilityAction("Open settings") {
+            openSettings()
+            true
+        },
+    )
 }

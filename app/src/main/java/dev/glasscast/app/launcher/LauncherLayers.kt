@@ -1,8 +1,6 @@
 package dev.glasscast.app.launcher
 
 import android.graphics.Rect
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -12,8 +10,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect as ComposeRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.unit.dp
@@ -24,7 +20,6 @@ import dev.glasscast.app.core.ClipboardStore
 import dev.glasscast.app.core.CommandEngine
 import dev.glasscast.app.core.LaunchableApp
 import dev.glasscast.app.core.SnippetStore
-import dev.glasscast.app.core.ai.AiSettingsStore
 import dev.glasscast.app.core.icons.AppIconMapper
 import dev.glasscast.app.core.icons.FavoritesStore
 import dev.glasscast.app.core.icons.GestureSlot
@@ -129,53 +124,9 @@ internal fun LauncherFolderEditor(
     )
 }
 
-/** Settings, kept composed while [LauncherController.settingsProgress] settles to 0 so the exit fades. */
-@Composable
-internal fun LauncherSettingsLayer(
-    controller: LauncherController,
-    aiSettingsStore: AiSettingsStore,
-    gestureSlotsStore: GestureSlotsStore,
-    hazeState: HazeState,
-    keyboardEnabled: Boolean,
-    onClose: () -> Unit,
-    onOpenImeSettings: () -> Unit,
-    onOpenImePicker: () -> Unit,
-    onOpenHomeSettings: () -> Unit,
-) {
-    val config by aiSettingsStore.config.collectAsState()
-    val gridPreset by gestureSlotsStore.gridPreset.collectAsState()
-    fun closeThen(action: () -> Unit): () -> Unit = {
-        onClose()
-        action()
-    }
-    Box(
-        Modifier
-            .fillMaxSize()
-            .graphicsLayer { alpha = controller.settingsProgress.value }
-            .blockInputUnless { controller.isSettingsOpen },
-    ) {
-        AiProviderSettingsDialog(
-            config = config,
-            hazeState = hazeState,
-            keyboardEnabled = keyboardEnabled,
-            gridPreset = gridPreset,
-            onSelectGridPreset = gestureSlotsStore::setGridPreset,
-            onOpenImeSettings = closeThen(onOpenImeSettings),
-            onOpenImePicker = closeThen(onOpenImePicker),
-            onOpenHomeSettings = closeThen(onOpenHomeSettings),
-            onSave = {
-                aiSettingsStore.save(it)
-                onClose()
-            },
-            onDismiss = onClose,
-        )
-    }
-}
-
 @Composable
 internal fun LauncherAppOptionsLayer(
     app: LaunchableApp,
-    hazeState: HazeState,
     favoritesStore: FavoritesStore,
     iconMapper: AppIconMapper,
     onToast: (String) -> Unit,
@@ -185,7 +136,6 @@ internal fun LauncherAppOptionsLayer(
     val overrides by iconMapper.overrides.collectAsState()
     AppOptionsSheet(
         app = app,
-        hazeState = hazeState,
         isFavorite = app.packageName in favoritePackages,
         selectedIcon = AppIconMapper.iconFor(app, overrides[app.packageName]),
         hasOverride = app.packageName in overrides,
@@ -225,6 +175,7 @@ internal fun executeCastResult(
     onLaunchApp: (LaunchableApp, Rect?) -> Unit,
     onCloseSearch: () -> Unit,
     onSystemAction: (String) -> Unit,
+    onOpenSettings: () -> Unit,
     onOpenUrl: (String) -> Unit,
 ) {
     fun copy(text: String, toast: String) {
@@ -238,21 +189,11 @@ internal fun executeCastResult(
         is CastResult.ClipboardMatch -> copy(result.item.text, "Copied to clipboard")
         is CastResult.SystemAction -> {
             onCloseSearch()
-            onSystemAction(result.id)
+            if (result.id == CommandEngine.GLASSCAST_SETTINGS_ID) onOpenSettings() else onSystemAction(result.id)
         }
         is CastResult.WebSearch -> {
             onCloseSearch()
             onOpenUrl(result.url)
-        }
-    }
-}
-
-/** Swallows touches for this subtree while [enabled] is false (e.g. during an exit animation). */
-private fun Modifier.blockInputUnless(enabled: () -> Boolean): Modifier = pointerInput(Unit) {
-    awaitPointerEventScope {
-        while (true) {
-            val event = awaitPointerEvent(PointerEventPass.Initial)
-            if (!enabled()) event.changes.forEach { it.consume() }
         }
     }
 }

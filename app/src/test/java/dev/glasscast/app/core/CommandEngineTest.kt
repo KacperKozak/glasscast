@@ -91,9 +91,16 @@ class CommandEngineTest {
         val results = CommandEngine.search(">", emptyList(), emptyList(), emptyList())
 
         assertEquals(
-            listOf("ime_settings", "ime_picker", "home_settings"),
+            listOf("ime_settings", "ime_picker", "home_settings", "glasscast_settings"),
             results.filterIsInstance<CastResult.SystemAction>().map { it.id },
         )
-        assertEquals(3, results.size)
+        assertEquals(4, results.size)
+    }
+
+    @Test
+    fun settingsQueryFindsGlassCastSettings() {
+        val results = CommandEngine.search("tint", emptyList(), emptyList(), emptyList(), includeWeb = false)
+
+        assertEquals(listOf(CommandEngine.GLASSCAST_SETTINGS_ID), results.filterIsInstance<CastResult.SystemAction>().map { it.id })
     }
 }

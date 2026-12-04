@@ -36,7 +36,6 @@ import com.adamglin.phosphoricons.regular.ArrowCounterClockwise
 import com.adamglin.phosphoricons.regular.PushPin
 import com.adamglin.phosphoricons.regular.PushPinSlash
 import com.adamglin.phosphoricons.regular.X
-import dev.chrisbanes.haze.HazeState
 import dev.glasscast.app.core.LaunchableApp
 import dev.glasscast.app.core.icons.PhosphorCatalog
 import dev.glasscast.app.core.icons.PhosphorIcon
@@ -44,7 +43,8 @@ import dev.glasscast.app.ui.theme.GlassChip
 import dev.glasscast.app.ui.theme.GlassColors
 import dev.glasscast.app.ui.theme.LocalGlassTint
 import dev.glasscast.app.ui.theme.GlassIconBadge
-import dev.glasscast.app.ui.theme.GlassIconButton
+import dev.glasscast.app.ui.theme.GhostIconButton
+import dev.glasscast.app.ui.theme.HairlineDivider
 import dev.glasscast.app.ui.theme.GlassSectionLabel
 import dev.glasscast.app.ui.theme.GlassShapes
 import dev.glasscast.app.ui.theme.tintWash
@@ -52,7 +52,6 @@ import dev.glasscast.app.ui.theme.tintWash
 @Composable
 internal fun AppOptionsSheet(
     app: LaunchableApp,
-    hazeState: HazeState,
     isFavorite: Boolean,
     selectedIcon: PhosphorIcon,
     hasOverride: Boolean,
@@ -71,9 +70,9 @@ internal fun AppOptionsSheet(
                 .widthIn(max = 520.dp)
                 .fillMaxWidth()
                 .fillMaxHeight(0.82f)
-                .launcherModalSurface("App options", GlassShapes.Sheet, hazeState)
+                .launcherSheetSurface("App options", GlassShapes.Sheet)
                 .padding(horizontal = 18.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
                 Modifier.fillMaxWidth(),
@@ -92,7 +91,7 @@ internal fun AppOptionsSheet(
                     )
                     Text(selectedIcon.label, color = GlassColors.TextMuted, fontSize = 12.sp, maxLines = 1)
                 }
-                GlassIconButton(PhosphorIcons.Regular.X, "Close app options", onClick = onDismiss)
+                GhostIconButton(PhosphorIcons.Regular.X, "Close app options", onClick = onDismiss, iconSize = 20.dp)
             }
 
             Row(
@@ -114,7 +113,8 @@ internal fun AppOptionsSheet(
                 )
             }
 
-            GlassSectionLabel("Icon", Modifier.padding(start = 4.dp, top = 4.dp))
+            HairlineDivider()
+            GlassSectionLabel("Icon", Modifier.padding(start = 4.dp, top = 2.dp))
             GlassSearchField(
                 query = query,
                 onQueryChange = { query = it },

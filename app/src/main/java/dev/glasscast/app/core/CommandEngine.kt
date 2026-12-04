@@ -14,6 +14,8 @@ sealed interface CastResult {
 }
 
 object CommandEngine {
+    const val GLASSCAST_SETTINGS_ID = "glasscast_settings"
+
     fun search(
         query: String,
         apps: List<LaunchableApp>,
@@ -62,6 +64,7 @@ object CommandEngine {
             CastResult.SystemAction("ime_settings", "Enable GlassCast Keyboard", "Open Android Keyboard Settings"),
             CastResult.SystemAction("ime_picker", "Switch Keyboard", "Open Input Method Picker"),
             CastResult.SystemAction("home_settings", "Set Default Launcher", "Open Android Home App Settings"),
+            CastResult.SystemAction(GLASSCAST_SETTINGS_ID, "GlassCast Settings", "Customize tint, grid & AI"),
         )
         actions.filter {
             it.title.contains(q, ignoreCase = true) ||

@@ -146,6 +146,25 @@ class LauncherController(private val scope: CoroutineScope) {
         if (isSettingsOpen) enterMode(HomeMode.Idle)
     }
 
+    /** The finger that long-pressed Home into Settings has lifted; Settings may take input. */
+    fun onLongPressFingerLifted() {
+        settingsInputReady = true
+    }
+
+    /** Predictive back: Settings recedes a little with the gesture before committing. */
+    fun previewSettingsBack(backProgress: Float) {
+        if (!isSettingsOpen) return
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            settingsProgress.snapTo(1f - 0.22f * backProgress.coerceIn(0f, 1f))
+        }
+    }
+
+    /** Predictive back was cancelled: settle Settings fully open again. */
+    fun cancelSettingsBack() {
+        if (!isSettingsOpen) return
+        scope.launch { settingsProgress.animateTo(1f, Motion.Settle) }
+    }
+
     fun openFolderEdit(slotIndex: Int, pendingApp: LaunchableApp? = null) {
         enterMode(HomeMode.FolderEdit(slotIndex, pendingApp))
     }
