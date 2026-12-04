@@ -8,6 +8,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,8 +30,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,6 +45,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -47,6 +56,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import com.adamglin.PhosphorIcons
 import com.adamglin.phosphoricons.Regular
 import com.adamglin.phosphoricons.regular.MagnifyingGlass
@@ -156,7 +166,7 @@ internal fun filterTrayApps(apps: List<LaunchableApp>, query: String): List<Laun
         )
 }
 
-/** Scrollable row of every app: tap to add to the selected direction, hold or pull up to drag. */
+/** Scrollable row of every app plus a quick A–Z letter scrubber underneath when not searching. */
 @Composable
 internal fun AppTray(
     apps: List<LaunchableApp>,
@@ -168,44 +178,149 @@ internal fun AppTray(
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     LaunchedEffect(query) { listState.scrollToItem(0) }
     val filtered = remember(apps, query) { filterTrayApps(apps, query) }
-    Box(modifier.fillMaxWidth().height(TrayRowHeight), contentAlignment = Alignment.Center) {
-        if (filtered.isEmpty()) {
-            Text("No apps match", color = GlassColors.TextSubtle, fontSize = 12.sp)
+    val letterIndex = remember(filtered, query) {
+        if (query.isNotBlank()) emptyList() else buildLetterIndex(filtered)
+    }
+    val visibleLetter by remember(filtered) {
+        derivedStateOf {
+            filtered.getOrNull(listState.firstVisibleItemIndex)?.label?.let(::appInitialLetter)
         }
-        LazyRow(
-            state = listState,
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            contentPadding = PaddingValues(horizontal = 2.dp),
-        ) {
-            items(filtered, key = { it.packageName }) { app ->
-                val isDragged = (drag.payload as? FolderDragPayload.TrayApp)?.packageName == app.packageName
-                Column(
-                    Modifier
-                        .width(60.dp)
-                        .clip(GlassShapes.Tile)
-                        .clickable(onClickLabel = "Add ${app.label}") { onTap(app) }
-                        .trayDrag(app.packageName, handlers)
-                        .graphicsLayer { alpha = if (isDragged) 0.35f else 1f }
-                        .padding(vertical = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    LauncherAppIcon(bitmap = app.icon, fallback = iconFor(app), modifier = Modifier.size(48.dp))
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        app.label,
-                        color = GlassColors.TextMuted,
-                        fontSize = 10.sp,
-                        lineHeight = 13.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
-                    )
+    }
+    var scrubbedLetter by remember { mutableStateOf<Char?>(null) }
+
+    Column(modifier.fillMaxWidth()) {
+        Box(Modifier.fillMaxWidth().height(TrayRowHeight), contentAlignment = Alignment.Center) {
+            if (filtered.isEmpty()) {
+                Text("No apps match", color = GlassColors.TextSubtle, fontSize = 12.sp)
+            }
+            LazyRow(
+                state = listState,
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                contentPadding = PaddingValues(horizontal = 2.dp),
+            ) {
+                items(filtered, key = { it.packageName }) { app ->
+                    val isDragged = (drag.payload as? FolderDragPayload.TrayApp)?.packageName == app.packageName
+                    Column(
+                        Modifier
+                            .width(60.dp)
+                            .clip(GlassShapes.Tile)
+                            .clickable(onClickLabel = "Add ${app.label}") { onTap(app) }
+                            .trayDrag(app.packageName, handlers)
+                            .graphicsLayer { alpha = if (isDragged) 0.35f else 1f }
+                            .padding(vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        LauncherAppIcon(bitmap = app.icon, fallback = iconFor(app), modifier = Modifier.size(48.dp))
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            app.label,
+                            color = GlassColors.TextMuted,
+                            fontSize = 10.sp,
+                            lineHeight = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                        )
+                    }
                 }
             }
+        }
+        if (letterIndex.size > 1) {
+            LetterScrubber(
+                letters = letterIndex,
+                activeLetter = scrubbedLetter ?: visibleLetter,
+                scrubbing = scrubbedLetter != null,
+                onScrub = { letter, index ->
+                    scrubbedLetter = letter
+                    scope.launch { listState.scrollToItem(index) }
+                },
+                onScrubEnd = { scrubbedLetter = null },
+            )
+        }
+    }
+}
+
+private fun appInitialLetter(label: String): Char {
+    val ch = label.trimStart().firstOrNull()?.uppercaseChar() ?: return '#'
+    return if (ch in 'A'..'Z') ch else '#'
+}
+
+private fun buildLetterIndex(apps: List<LaunchableApp>): List<Pair<Char, Int>> {
+    val seen = LinkedHashMap<Char, Int>()
+    apps.forEachIndexed { idx, app ->
+        val letter = appInitialLetter(app.label)
+        if (letter !in seen) seen[letter] = idx
+    }
+    return seen.entries.map { it.key to it.value }
+}
+
+/** Tactile horizontal A–Z scrubber directly under the app tray for instant thumb-jumping without the keyboard. */
+@Composable
+private fun LetterScrubber(
+    letters: List<Pair<Char, Int>>,
+    activeLetter: Char?,
+    scrubbing: Boolean,
+    onScrub: (Char, Int) -> Unit,
+    onScrubEnd: () -> Unit,
+) {
+    val tint = LocalGlassTint.current.color
+    val haptic = LocalHapticFeedback.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(26.dp)
+            .padding(horizontal = 4.dp)
+            .pointerInput(letters) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    var lastIdx = -1
+                    fun dispatch(x: Float) {
+                        val width = size.width.coerceAtLeast(1)
+                        val idx = ((x / width) * letters.size).toInt().coerceIn(0, letters.lastIndex)
+                        if (idx != lastIdx) {
+                            lastIdx = idx
+                            val (ch, appIdx) = letters[idx]
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onScrub(ch, appIdx)
+                        }
+                    }
+                    dispatch(down.position.x)
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            change.consume()
+                            dispatch(change.position.x)
+                        }
+                    } finally {
+                        onScrubEnd()
+                    }
+                }
+            },
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        letters.forEach { (ch, _) ->
+            val selected = ch == activeLetter
+            Text(
+                text = ch.toString(),
+                color = when {
+                    selected && scrubbing -> tint
+                    selected -> tint.copy(alpha = 0.85f)
+                    else -> GlassColors.TextSubtle.copy(alpha = 0.72f)
+                },
+                fontSize = if (selected && scrubbing) 12.sp else 10.sp,
+                lineHeight = 12.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                textAlign = TextAlign.Center,
+            )
         }
     }
 }

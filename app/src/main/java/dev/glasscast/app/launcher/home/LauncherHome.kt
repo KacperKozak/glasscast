@@ -2,22 +2,28 @@ package dev.glasscast.app.launcher.home
 
 import android.graphics.Rect
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -64,6 +70,7 @@ private fun exitFraction(progress: Float, over: Float): Float = (progress / over
  * Home screen layout: clock + calendar at the top; folder grid, inline editor and
  * search hint (or grid presets while editing) at the bottom; directional chain preview on top.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun LauncherHome(
     gridPreset: GridPreset,
@@ -144,6 +151,9 @@ internal fun LauncherHome(
                     },
             )
         }
+        val imeVisible = WindowInsets.isImeVisible
+        val hideGridForSearch = isEditing && imeVisible
+        val columnBottomPadding by animateDpAsState(if (hideGridForSearch) 6.dp else 18.dp, Motion.SettleDp, label = "homeBottomPad")
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -151,17 +161,18 @@ internal fun LauncherHome(
                 // While Folder Edit is shown the editor takes all the room above the grid as its stage.
                 .then(if (editVisible) Modifier.fillMaxHeight() else Modifier)
                 .then(if (isEditing) Modifier.imePadding() else Modifier)
-                .padding(bottom = 18.dp),
+                .padding(bottom = columnBottomPadding),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             // Stays composed through its exit so it can settle down and out with editProgress.
             if (editVisible) {
+                val editorBottomPad by animateDpAsState(if (hideGridForSearch) 0.dp else 14.dp, Motion.SettleDp, label = "editorBottomPad")
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp)
-                        .padding(bottom = 14.dp)
+                        .padding(bottom = editorBottomPad)
                         .graphicsLayer {
                             val p = editProgress().coerceIn(0f, 1f)
                             alpha = p
@@ -174,58 +185,66 @@ internal fun LauncherHome(
                     inlineEditorContent()
                 }
             }
-            GestureSlotsCluster(
-                gridPreset = gridPreset,
-                slots = slots,
-                appsByPackage = appsByPackage,
-                iconFor = iconFor,
-                slotIconFor = slotIconFor,
-                specialItemsFor = specialItemsFor,
-                overlayBounds = overlayBounds,
-                editingSlotIndex = editingSlotIndex,
-                onSelectEditSlot = onSelectEditSlot,
-                onSwapSlots = onSwapSlots,
-                onLaunch = onLaunch,
-                onEditSlot = onEditSlot,
-                onReportSlotBounds = onReportSlotBounds,
-                onDrag = { next ->
-                    if (next != null && drag == null) dragCommitted = false
-                    if (next?.committed == true) dragCommitted = true
-                    drag = next
-                },
-                activeDragSlotIndex = drag?.slotIndex,
-                gridModifier = Modifier.occupies(occupiedRegions, "folders", inflate = 10.dp),
-                modifier = Modifier.graphicsLayer {
-                    // Settings only: Folder Edit keeps the grid in place as its slot picker.
-                    val exit = exitFraction(settingsProgress(), GridExit)
-                    alpha = 1f - exit
-                    translationY = 24.dp.toPx() * exit
-                },
-            )
-            val bottomGap by animateDpAsState(if (isEditing) 18.dp else 42.dp, Motion.SettleDp, label = "gridGap")
-            Spacer(Modifier.height(bottomGap))
-            AnimatedContent(
-                targetState = isEditing,
-                contentAlignment = Alignment.Center,
-                transitionSpec = { fadeIn(Motion.FadeIn) togetherWith fadeOut(Motion.FadeOut) },
-                label = "hintOrPresets",
-            ) { editing ->
-                if (editing) {
-                    SegmentedTextRow(
-                        options = GridPreset.entries.map { it.label },
-                        selectedIndex = GridPreset.entries.indexOf(gridPreset),
-                        onSelect = { onSelectGridPreset(GridPreset.entries[it]) },
-                        compact = true,
+            AnimatedVisibility(
+                visible = !hideGridForSearch,
+                enter = fadeIn(Motion.FadeIn) + expandVertically(Motion.SettleSize, expandFrom = Alignment.Bottom),
+                exit = fadeOut(Motion.FadeOut) + shrinkVertically(Motion.SettleSize, shrinkTowards = Alignment.Bottom),
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    GestureSlotsCluster(
+                        gridPreset = gridPreset,
+                        slots = slots,
+                        appsByPackage = appsByPackage,
+                        iconFor = iconFor,
+                        slotIconFor = slotIconFor,
+                        specialItemsFor = specialItemsFor,
+                        overlayBounds = overlayBounds,
+                        editingSlotIndex = editingSlotIndex,
+                        onSelectEditSlot = onSelectEditSlot,
+                        onSwapSlots = onSwapSlots,
+                        onLaunch = onLaunch,
+                        onEditSlot = onEditSlot,
+                        onReportSlotBounds = onReportSlotBounds,
+                        onDrag = { next ->
+                            if (next != null && drag == null) dragCommitted = false
+                            if (next?.committed == true) dragCommitted = true
+                            drag = next
+                        },
+                        activeDragSlotIndex = drag?.slotIndex,
+                        gridModifier = Modifier.occupies(occupiedRegions, "folders", inflate = 10.dp),
+                        modifier = Modifier.graphicsLayer {
+                            // Settings only: Folder Edit keeps the grid in place as its slot picker.
+                            val exit = exitFraction(settingsProgress(), GridExit)
+                            alpha = 1f - exit
+                            translationY = 24.dp.toPx() * exit
+                        },
                     )
-                } else {
-                    HomeSearchHint(
-                        onOpenSearch,
-                        modifier = Modifier
-                            .occupies(occupiedRegions, "searchHint")
-                            .graphicsLayer {
-                                alpha = searchPillAlpha * (1f - exitFraction(settingsProgress(), SearchHintExit))
-                            },
-                    )
+                    val bottomGap by animateDpAsState(if (isEditing) 18.dp else 42.dp, Motion.SettleDp, label = "gridGap")
+                    Spacer(Modifier.height(bottomGap))
+                    AnimatedContent(
+                        targetState = isEditing,
+                        contentAlignment = Alignment.Center,
+                        transitionSpec = { fadeIn(Motion.FadeIn) togetherWith fadeOut(Motion.FadeOut) },
+                        label = "hintOrPresets",
+                    ) { editing ->
+                        if (editing) {
+                            SegmentedTextRow(
+                                options = GridPreset.entries.map { it.label },
+                                selectedIndex = GridPreset.entries.indexOf(gridPreset),
+                                onSelect = { onSelectGridPreset(GridPreset.entries[it]) },
+                                compact = true,
+                            )
+                        } else {
+                            HomeSearchHint(
+                                onOpenSearch,
+                                modifier = Modifier
+                                    .occupies(occupiedRegions, "searchHint")
+                                    .graphicsLayer {
+                                        alpha = searchPillAlpha * (1f - exitFraction(settingsProgress(), SearchHintExit))
+                                    },
+                            )
+                        }
+                    }
                 }
             }
         }

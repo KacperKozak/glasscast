@@ -1,7 +1,5 @@
 package dev.glasscast.app.launcher.folderedit
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloatAsState
@@ -9,26 +7,10 @@ import androidx.compose.animation.core.animateIntOffsetAsState
 import androidx.compose.animation.core.animateOffsetAsState
 import androidx.compose.animation.core.animateValueAsState
 import androidx.compose.animation.core.keyframes
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.isImeVisible
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -36,7 +18,6 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -44,7 +25,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
@@ -54,10 +34,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.adamglin.PhosphorIcons
 import com.adamglin.phosphoricons.Regular
@@ -71,17 +49,11 @@ import dev.glasscast.app.core.icons.GestureSlot
 import dev.glasscast.app.core.icons.SlotDirection
 import dev.glasscast.app.core.icons.SpecialDirectionType
 import dev.glasscast.app.launcher.gestures.longPressDragInRoot
-import dev.glasscast.app.ui.theme.GlassColors
 import dev.glasscast.app.ui.theme.GlassShapes
-import dev.glasscast.app.ui.theme.LocalGlassTint
 import dev.glasscast.app.ui.theme.Motion
 import dev.glasscast.app.ui.theme.tintWash
 import kotlin.math.abs
 import kotlin.math.roundToInt
-
-private val RailCellWidth = 56.dp
-private val RailHeight = 36.dp
-private val RowIcon = 36.dp
 
 internal fun directionGlyph(direction: SlotDirection): ImageVector = when (direction) {
     SlotDirection.LEFT -> PhosphorIcons.Regular.ArrowLeft
@@ -95,14 +67,6 @@ internal fun directionSpoken(direction: SlotDirection): String = when (direction
     SlotDirection.CENTER -> "Tap"
     else -> "Swipe ${direction.label.lowercase()}"
 }
-
-private val RailOrder = listOf(
-    SlotDirection.LEFT,
-    SlotDirection.UP,
-    SlotDirection.CENTER,
-    SlotDirection.DOWN,
-    SlotDirection.RIGHT,
-)
 
 /** Callbacks the compass raises; the editor turns them into store writes. */
 internal class CompassActions(
@@ -129,21 +93,13 @@ internal class CompassModel(
 /**
  * The folder's five gestures as one spatial compass filling the stage. Unfocused sides show their
  * chain as a tight overlapping stack along the gesture axis; the focused side expands in place and
- * the whole compass pans away from it. While the keyboard is up it collapses into a glyph rail plus
- * a compact row of the focused side, so the search field and tray stay visible.
+ * the whole compass pans away from it, smoothly adapting to whatever height is available (including
+ * when the keyboard is open) without switching to a different UI.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DirectionCompass(model: CompassModel, active: Boolean, modifier: Modifier = Modifier) {
-    val imeVisible = WindowInsets.isImeVisible
-    AnimatedContent(
-        targetState = imeVisible,
-        modifier = modifier.fillMaxSize(),
-        transitionSpec = { fadeIn(Motion.FadeIn) togetherWith fadeOut(Motion.FadeOut) },
-        label = "compassMode",
-    ) { rail ->
-        val shown = active && transition.targetState == EnterExitState.Visible
-        if (rail) CompactCompass(model, shown) else SpatialCompass(model, shown)
+    Box(modifier.fillMaxSize()) {
+        SpatialCompass(model, active)
     }
 }
 
@@ -486,84 +442,4 @@ private fun InsertMarker(model: CompassModel, side: SideGeometry, center: State<
         Rect(at.x - long / 2f, at.y - 1f, at.x + long / 2f, at.y + 1f)
     }
     Box(Modifier.zIndex(30f).placeRect({ rect + center.value })) { InsertLine() }
-}
-
-/** Keyboard-up layout: a 36dp glyph rail plus a compact row of the focused side. */
-@Composable
-private fun CompactCompass(model: CompassModel, active: Boolean) {
-    val drag = model.drag
-    SideEffect { if (active) drag.arm = null }
-    Column(
-        Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Bottom),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        DirectionRail(model, active)
-        FocusedRow(model)
-    }
-}
-
-@Composable
-private fun FocusedRow(model: CompassModel) {
-    val direction = model.state.selectedDirection
-    val special = model.slot.specialFor(direction)
-    val chain = model.drag.chainFor(model.slot, direction)
-    Row(
-        Modifier.fillMaxWidth().height(RowIcon + 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        when {
-            special != null -> Text(special.label, color = GlassColors.TextMuted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            chain.isEmpty() -> Text("Pick an app to add", color = GlassColors.TextSubtle, fontSize = 13.sp, maxLines = 1)
-            else -> chain.forEach { pkg ->
-                Box(Modifier.size(RowIcon)) { AppGlyph(model.appsByPackage[pkg], model.iconFor) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DirectionRail(model: CompassModel, active: Boolean) {
-    val tint = LocalGlassTint.current.color
-    val drag = model.drag
-    val selected = model.state.selectedDirection
-    val pillIndex by animateFloatAsState(RailOrder.indexOf(selected).toFloat(), Motion.Snappy, label = "railPill")
-    Box(Modifier.size(RailCellWidth * RailOrder.size, RailHeight)) {
-        Box(
-            Modifier
-                .offset { IntOffset((pillIndex * RailCellWidth.toPx()).roundToInt(), 0) }
-                .size(RailCellWidth, RailHeight)
-                .tintWash(GlassShapes.Pill, 0.9f),
-        )
-        Row {
-            RailOrder.forEach { direction ->
-                val isSelected = direction == selected
-                val hovered = drag.hoveredDirection == direction
-                val filled = model.slot.specialFor(direction) != null || drag.chainFor(model.slot, direction).isNotEmpty()
-                Box(
-                    Modifier
-                        .size(RailCellWidth, RailHeight)
-                        .onGloballyPositioned { if (active) drag.sideRects[direction] = it.boundsInRoot() }
-                        .clip(CircleShape)
-                        .then(if (hovered) Modifier.tintWash(GlassShapes.Pill, 1.2f) else Modifier)
-                        .clickable(role = Role.Tab) { model.actions.onSelect(direction) }
-                        .semantics {
-                            contentDescription = directionSpoken(direction)
-                            this.selected = isSelected
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        directionGlyph(direction),
-                        contentDescription = null,
-                        tint = if (isSelected || hovered) tint else GlassColors.TextMuted,
-                        modifier = Modifier
-                            .size(18.dp)
-                            .graphicsLayer { alpha = if (filled || isSelected) 1f else 0.6f },
-                    )
-                }
-            }
-        }
-    }
 }
