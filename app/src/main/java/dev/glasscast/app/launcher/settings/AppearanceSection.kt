@@ -24,9 +24,13 @@ import dev.glasscast.app.ui.theme.LocalGlassTint
 import dev.glasscast.app.ui.theme.TintSwatches
 import dev.glasscast.app.ui.theme.tintWash
 
-/** Accent tint: a live "today" pill preview plus the six swatches. */
+/** Accent tint: a live "today" pill preview, the six swatches, and the interactive Shader Lab. */
 @Composable
-internal fun AppearanceSection(selected: GlassTint, onSelect: (GlassTint) -> Unit) {
+internal fun AppearanceSection(
+    selected: GlassTint,
+    onSelect: (GlassTint) -> Unit,
+    isActive: Boolean,
+) {
     Column(Modifier.fillMaxWidth()) {
         SettingsSectionLabel("Appearance")
         Row(
@@ -47,6 +51,8 @@ internal fun AppearanceSection(selected: GlassTint, onSelect: (GlassTint) -> Uni
                 .horizontalScroll(rememberScrollState())
                 .padding(horizontal = SettingsInset - 5.dp),
         )
+        Spacer(Modifier.height(14.dp))
+        ShaderLab(isActive = isActive)
     }
 }
 

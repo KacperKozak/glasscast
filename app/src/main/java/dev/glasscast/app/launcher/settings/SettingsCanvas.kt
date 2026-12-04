@@ -179,7 +179,7 @@ internal fun SettingsCanvas(
                         Spacer(Modifier.height(24.dp))
                     }
                     when (index) {
-                        0 -> AppearanceSection(tint, appearanceStore::setTint)
+                        0 -> AppearanceSection(tint, appearanceStore::setTint, isActive = controller.isSettingsOpen)
                         1 -> HomeSection(
                             gridPreset = gridPreset,
                             onSelectGrid = gestureSlotsStore::setGridPreset,
