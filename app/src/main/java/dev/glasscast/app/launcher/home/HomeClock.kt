@@ -43,14 +43,11 @@ internal fun HomeClock(
     val today = now.toLocalDate()
 
     Column(modifier) {
-        Text(
-            text = now.format(DateTimeFormatter.ofPattern("HH:mm", locale)),
-            color = GlassColors.TextPrimary,
-            fontSize = 78.sp,
-            lineHeight = 82.sp,
-            letterSpacing = (-2).sp,
-            fontWeight = FontWeight.ExtraLight,
-            modifier = Modifier.padding(start = 2.dp),
+        ClockTimerFace(
+            time = now.format(DateTimeFormatter.ofPattern("HH:mm", locale)),
+            modifier = Modifier
+                .padding(start = 2.dp)
+                .occupies(occupiedRegions, "clock", inflate = 8.dp),
         )
         Spacer(Modifier.height(26.dp))
         Box(Modifier.occupies(occupiedRegions, "calendar", inflate = 8.dp)) {
