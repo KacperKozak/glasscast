@@ -94,7 +94,7 @@ internal fun GestureSlotTile(
     val dragCallback by rememberUpdatedState(onDrag)
     val launchCallback by rememberUpdatedState(onLaunch)
     val editCallback by rememberUpdatedState(onEdit)
-    val tapPackage = slot.centerPackage ?: slot.primaryPackage
+    val currentSlot by rememberUpdatedState(slot)
 
     fun triggerLaunchPulse() {
         scope.launch {
@@ -104,14 +104,15 @@ internal fun GestureSlotTile(
         }
     }
 
+    // Read callbacks/slot through rememberUpdatedState: the pointerInput coroutine outlives
+    // recompositions, and a captured `::tap` reference kept the first onLaunch (empty app map).
     fun tap() {
-        if (slot.isEmpty) onEdit() else {
+        val s = currentSlot
+        if (s.isEmpty) editCallback() else {
             triggerLaunchPulse()
-            onLaunch(tapPackage, bounds)
+            launchCallback(s.centerPackage ?: s.primaryPackage, bounds)
         }
     }
-    val tapCallback by rememberUpdatedState(::tap)
-    val pulseCallback by rememberUpdatedState(::triggerLaunchPulse)
 
     Box(
         modifier = modifier.size(cellSize)
@@ -312,16 +313,16 @@ internal fun GestureSlotTile(
                                     specialItem != null -> {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         if (previewRevealed) dragCallback(SlotDrag(slot.index, slotCenterInRoot, aim, committed = true))
-                                        pulseCallback()
+                                        triggerLaunchPulse()
                                         specialItem.onTrigger()
                                     }
                                     pkg != null -> {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         if (previewRevealed) dragCallback(SlotDrag(slot.index, slotCenterInRoot, aim, committed = true))
-                                        pulseCallback()
+                                        triggerLaunchPulse()
                                         launchCallback(pkg, bounds)
                                     }
-                                    !dragged && elapsed < SlotHoldMillis -> tapCallback()
+                                    !dragged && elapsed < SlotHoldMillis -> tap()
                                     canHold && elapsed >= SlotHoldMillis -> {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         editCallback()
