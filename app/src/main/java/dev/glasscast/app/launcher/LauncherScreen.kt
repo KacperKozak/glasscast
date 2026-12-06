@@ -1,5 +1,8 @@
 package dev.glasscast.app.launcher
 
+import android.content.Context
+import android.content.Intent
+import android.provider.Settings
 import android.graphics.Rect
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -24,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect as ComposeRect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -33,6 +37,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import dev.glasscast.app.core.SystemSettingsCatalog
 import dev.glasscast.app.core.AppRepository
 import dev.glasscast.app.core.CastResult
 import dev.glasscast.app.core.ClipboardStore
@@ -102,6 +107,7 @@ fun LauncherScreen(
     onOpenUrl: (String) -> Unit,
     onToast: (String) -> Unit,
 ) {
+    val context = LocalContext.current
     val apps by appRepository.apps.collectAsState()
     val overrides by iconMapper.overrides.collectAsState()
     val gridPreset by gestureSlotsStore.gridPreset.collectAsState()
@@ -136,6 +142,7 @@ fun LauncherScreen(
     val controller = rememberLauncherController()
     val occupiedRegions = remember { OccupiedRegions() }
     val resultListState = rememberLazyListState()
+    val allAppsListState = rememberLazyListState()
     var resultListBounds by remember { mutableStateOf<ComposeRect?>(null) }
     val imeVisible = WindowInsets.isImeVisible
     var searchImeWasVisible by remember { mutableStateOf(false) }
@@ -188,6 +195,9 @@ fun LauncherScreen(
                 "ime_settings" -> onOpenImeSettings()
                 "ime_picker" -> onOpenImePicker()
                 "home_settings" -> onOpenHomeSettings()
+                else -> if (id.startsWith(SystemSettingsCatalog.ID_PREFIX)) {
+                    openSystemSettings(context, id.removePrefix(SystemSettingsCatalog.ID_PREFIX), onToast)
+                }
             }
         },
         onOpenSettings = { controller.openSettings() },
@@ -219,8 +229,13 @@ fun LauncherScreen(
                 occupiedRegions = occupiedRegions,
                 canSwipeDown = { start ->
                     val inResults = resultListBounds?.contains(start) == true
-                    // Inside the reversed list, let a downward drag reveal earlier rows until its edge.
-                    !resultListState.canScrollForward || (!inResults && !resultListState.canScrollBackward)
+                    if (controller.allAppsOpen && controller.query.isEmpty()) {
+                        // All apps is a top-down list: a downward drag scrolls it until it reaches the top.
+                        !inResults || !allAppsListState.canScrollBackward
+                    } else {
+                        // Inside the reversed list, let a downward drag reveal earlier rows until its edge.
+                        !resultListState.canScrollForward || (!inResults && !resultListState.canScrollBackward)
+                    }
                 },
                 onCloseSearch = ::closeSearch,
                 onExpandNotifications = onExpandNotifications,
@@ -315,6 +330,17 @@ fun LauncherScreen(
                 appsByPackage = appsByPackage,
                 icons = icons,
                 listState = resultListState,
+                allAppsListState = allAppsListState,
+                onAllAppsOpenChange = { open ->
+                    controller.allAppsOpen = open
+                    if (open) {
+                        controller.query = ""
+                        scope.launch { allAppsListState.scrollToItem(0) }
+                        // Give the list the whole screen; hiding the IME must not close Search.
+                        controller.hideImeForDrag = true
+                        hideKeyboard()
+                    }
+                },
                 onResultListBounds = { resultListBounds = it },
                 onExecute = ::executeResult,
                 onAppOptions = ::showAppOptions,
@@ -376,4 +402,12 @@ private fun Modifier.openSettingsAction(openSettings: () -> Unit): Modifier = se
             true
         },
     )
+}
+
+/** Opens an Android Settings page by action; ROMs missing a hidden page fall back to main Settings. */
+private fun openSystemSettings(context: Context, action: String, onToast: (String) -> Unit) {
+    fun start(a: String) = runCatching {
+        context.startActivity(Intent(a).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }.isSuccess
+    if (!start(action) && !start(Settings.ACTION_SETTINGS)) onToast("Could not open Settings")
 }

@@ -89,6 +89,7 @@ internal fun KeyboardScreen(
                 snippets = snippets,
                 includeApps = true,
                 includeWeb = false,
+                includeSettings = false,
             )
         } else {
             emptyList()

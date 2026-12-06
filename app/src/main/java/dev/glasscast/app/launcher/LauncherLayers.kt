@@ -46,6 +46,8 @@ internal fun LauncherSearchLayer(
     appsByPackage: Map<String, LaunchableApp>,
     icons: LauncherIcons,
     listState: LazyListState,
+    allAppsListState: LazyListState,
+    onAllAppsOpenChange: (Boolean) -> Unit,
     onResultListBounds: (ComposeRect) -> Unit,
     onExecute: (CastResult, Rect?) -> Unit,
     onAppOptions: (LaunchableApp) -> Unit,
@@ -83,6 +85,10 @@ internal fun LauncherSearchLayer(
         onClose = onClose,
         active = controller.isSearchOpen && !modalOpen,
         hazeState = homeHaze,
+        apps = apps,
+        allAppsOpen = controller.allAppsOpen,
+        onAllAppsOpenChange = onAllAppsOpenChange,
+        allAppsListState = allAppsListState,
         contentTranslationY = 44.dp * (1f - controller.searchProgress.value),
         modifier = Modifier
             .graphicsLayer { alpha = controller.searchProgress.value }

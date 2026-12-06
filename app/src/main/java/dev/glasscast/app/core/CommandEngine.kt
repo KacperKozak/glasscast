@@ -16,6 +16,11 @@ sealed interface CastResult {
 object CommandEngine {
     const val GLASSCAST_SETTINGS_ID = "glasscast_settings"
 
+    private val GlassCastSettingsKeywords = listOf(
+        "settings", "preferences", "launcher", "appearance", "theme", "wallpaper", "shader", "parallax",
+        "grid", "folders", "home", "ai", "provider", "glasscast",
+    )
+
     fun search(
         query: String,
         apps: List<LaunchableApp>,
@@ -23,6 +28,7 @@ object CommandEngine {
         snippets: List<Snippet>,
         includeApps: Boolean = true,
         includeWeb: Boolean = true,
+        includeSettings: Boolean = true,
     ): List<CastResult> {
         val q = query.trim()
         val results = mutableListOf<CastResult>()
@@ -32,11 +38,8 @@ object CommandEngine {
             results.add(CastResult.Calculation(expression = q, answer = answer))
         }
 
-        // 2. Empty query: keep it clean and non-scrollable — only recent clipboard items
-        if (q.isEmpty()) {
-            results.addAll(clips.take(3).map { CastResult.ClipboardMatch(it) })
-            return results
-        }
+        // 2. Empty query: nothing until the user types (All apps lives behind its own button).
+        if (q.isEmpty()) return results
 
         // 3. Matching Apps (fuzzy scored)
         if (includeApps) {
@@ -45,6 +48,19 @@ object CommandEngine {
                 if (score > 0) CastResult.AppMatch(app, score) else null
             }.sortedByDescending { it.score }.take(6)
             results.addAll(matchedApps)
+        }
+
+        // 3b. Android Settings pages ("notifications", "wifi", "battery"…)
+        if (includeSettings && !q.startsWith(">")) {
+            SystemSettingsCatalog.search(q).forEach { entry ->
+                results.add(
+                    CastResult.SystemAction(
+                        id = SystemSettingsCatalog.ID_PREFIX + entry.action,
+                        title = entry.title,
+                        subtitle = "Android Settings",
+                    ),
+                )
+            }
         }
 
         // 4. Matching Snippets
@@ -69,6 +85,7 @@ object CommandEngine {
         actions.filter {
             it.title.contains(q, ignoreCase = true) ||
                 it.subtitle.contains(q, ignoreCase = true) ||
+                (it.id == GLASSCAST_SETTINGS_ID && q.length >= 2 && GlassCastSettingsKeywords.any { kw -> kw.startsWith(q.lowercase()) }) ||
                 q.startsWith(">")
         }.forEach { results.add(it) }
 

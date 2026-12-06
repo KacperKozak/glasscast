@@ -103,4 +103,30 @@ class CommandEngineTest {
 
         assertEquals(listOf(CommandEngine.GLASSCAST_SETTINGS_ID), results.filterIsInstance<CastResult.SystemAction>().map { it.id })
     }
+
+    @Test
+    fun emptyQueryShowsNothing() {
+        val results = CommandEngine.search("", emptyList(), listOf(ClipItem("copied")), emptyList())
+
+        assertTrue(results.isEmpty())
+    }
+
+    @Test
+    fun settingsQueryFindsAndroidSettingsPages() {
+        fun ids(q: String) = CommandEngine.search(q, emptyList(), emptyList(), emptyList(), includeWeb = false)
+            .filterIsInstance<CastResult.SystemAction>().map { it.id }
+
+        assertEquals("android:android.settings.NOTIFICATION_SETTINGS", ids("notification").first())
+        assertEquals("android:android.settings.WIFI_SETTINGS", ids("wifi").first())
+        assertTrue("android:android.intent.action.POWER_USAGE_SUMMARY" in ids("battery"))
+        assertTrue(CommandEngine.GLASSCAST_SETTINGS_ID in ids("settings"))
+        assertTrue("android:android.settings.SETTINGS" in ids("settings"))
+    }
+
+    @Test
+    fun settingsCanBeExcluded() {
+        val results = CommandEngine.search("wifi", emptyList(), emptyList(), emptyList(), includeWeb = false, includeSettings = false)
+
+        assertTrue(results.none { it is CastResult.SystemAction && it.id.startsWith("android:") })
+    }
 }

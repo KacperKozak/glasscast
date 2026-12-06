@@ -54,6 +54,9 @@ class LauncherController(private val scope: CoroutineScope) {
     var hideImeForDrag by mutableStateOf(false)
     var query by mutableStateOf("")
 
+    /** Search shows the full A–Z app list instead of results (only while the query is empty). */
+    var allAppsOpen by mutableStateOf(false)
+
     /** Set once the finger that opened Settings lifts, so that touch cannot hit a Settings control. */
     var settingsInputReady by mutableStateOf(true)
 
@@ -116,6 +119,7 @@ class LauncherController(private val scope: CoroutineScope) {
         settleSearch(open = false, initialVelocity = initialVelocity)
         hideImeForDrag = false
         query = ""
+        allAppsOpen = false
     }
 
     /** Stops the settle animation so a drag can take over from the current value. */
