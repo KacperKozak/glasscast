@@ -144,6 +144,7 @@ fun LauncherScreen(
     val resultListState = rememberLazyListState()
     val allAppsListState = rememberLazyListState()
     var resultListBounds by remember { mutableStateOf<ComposeRect?>(null) }
+    var scrubberBounds by remember { mutableStateOf<ComposeRect?>(null) }
     val imeVisible = WindowInsets.isImeVisible
     var searchImeWasVisible by remember { mutableStateOf(false) }
 
@@ -230,8 +231,9 @@ fun LauncherScreen(
                 canSwipeDown = { start ->
                     val inResults = resultListBounds?.contains(start) == true
                     if (controller.allAppsOpen && controller.query.isEmpty()) {
-                        // All apps is a top-down list: a downward drag scrolls it until it reaches the top.
-                        !inResults || !allAppsListState.canScrollBackward
+                        // The A–Z rail owns vertical drags; the list scrolls down until it reaches the top.
+                        scrubberBounds?.contains(start) != true &&
+                            (!inResults || !allAppsListState.canScrollBackward)
                     } else {
                         // Inside the reversed list, let a downward drag reveal earlier rows until its edge.
                         !resultListState.canScrollForward || (!inResults && !resultListState.canScrollBackward)
@@ -331,6 +333,7 @@ fun LauncherScreen(
                 icons = icons,
                 listState = resultListState,
                 allAppsListState = allAppsListState,
+                onScrubberBounds = { scrubberBounds = it },
                 onAllAppsOpenChange = { open ->
                     controller.allAppsOpen = open
                     if (open) {

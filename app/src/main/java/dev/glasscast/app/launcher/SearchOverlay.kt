@@ -135,6 +135,7 @@ internal fun SearchOverlay(
     allAppsOpen: Boolean,
     onAllAppsOpenChange: (Boolean) -> Unit,
     allAppsListState: LazyListState,
+    onScrubberBounds: (ComposeRect?) -> Unit,
     contentTranslationY: Dp = 0.dp,
     modifier: Modifier = Modifier,
 ) {
@@ -215,6 +216,7 @@ internal fun SearchOverlay(
                         apps = apps,
                         listState = allAppsListState,
                         appRow = { app -> appRow(CastResult.AppMatch(app, 0), false) },
+                        onScrubberBounds = onScrubberBounds,
                         modifier = Modifier
                             .padding(top = 12.dp)
                             .onGloballyPositioned { onResultListBounds(it.boundsInRoot()) },

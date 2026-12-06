@@ -25,7 +25,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.geometry.Rect as ComposeRect
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -80,6 +83,7 @@ internal fun AllAppsList(
     apps: List<LaunchableApp>,
     listState: LazyListState,
     appRow: @Composable (LaunchableApp) -> Unit,
+    onScrubberBounds: (ComposeRect) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val entries = remember(apps) { buildAllAppsEntries(apps) }
@@ -127,6 +131,12 @@ internal fun AllAppsList(
                     scope.launch { listState.scrollToItem(index) }
                 },
                 onScrubEnd = { scrubbedLetter = null },
+                // Inset from the edge and kept to the lower part of the screen so the thumb reaches it.
+                modifier = Modifier
+                    .align(Alignment.Bottom)
+                    .fillMaxHeight(0.62f)
+                    .padding(end = 22.dp, bottom = 8.dp)
+                    .onGloballyPositioned { onScrubberBounds(it.boundsInRoot()) },
             )
         }
     }
@@ -140,13 +150,13 @@ private fun VerticalLetterScrubber(
     scrubbing: Boolean,
     onScrub: (Char, Int) -> Unit,
     onScrubEnd: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val tint = LocalGlassTint.current.color
     val haptic = LocalHapticFeedback.current
     Box(
-        Modifier
-            .width(28.dp)
-            .fillMaxHeight()
+        modifier
+            .width(44.dp)
             .semantics { contentDescription = "Jump to letter" }
             .pointerInput(letters) {
                 awaitEachGesture {
