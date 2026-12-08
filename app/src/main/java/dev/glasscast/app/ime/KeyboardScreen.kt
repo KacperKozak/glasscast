@@ -62,7 +62,7 @@ private val QWERTY_ROWS = listOf(
 )
 
 
-private enum class HeaderMode { TABS, CAST, REPROMPT, EDIT, LADDER, PHRASE, LENS, SUGGEST }
+private enum class HeaderMode { TABS, CAST, REPROMPT, EDIT, LADDER, ACCEPT, PHRASE, LENS, SUGGEST, PREDICT }
 
 private const val REVIEW_BODY = "review"
 
@@ -113,6 +113,8 @@ internal fun KeyboardScreen(
     lens.editor = editor
     lens.aiEnabled = aiConfigured
     LaunchedEffect(cursorRevision) { lens.onCursorMoved() }
+    LaunchedEffect(cursorRevision, aiConfigured) { lens.predictNext() }
+    val keyFeedback = LocalKeyFeedback.current
 
     val castResults = remember(castQuery, apps, clips, snippets, panelMode) {
         if (panelMode == ImePanelMode.CAST) {
@@ -344,6 +346,8 @@ internal fun KeyboardScreen(
         closePanel()
         lens.reset()
         shifted = false
+        // New field: count its typos now (no selection change may arrive to trigger it).
+        lens.onCursorMoved()
     }
 
     // Only claim Back while something is open, so Back still hides the keyboard otherwise.
@@ -395,9 +399,11 @@ internal fun KeyboardScreen(
             panelMode == ImePanelMode.CAST -> HeaderMode.CAST
             reprompting -> HeaderMode.REPROMPT
             lens.ladder != null -> HeaderMode.LADDER
+            lens.accepting != null -> HeaderMode.ACCEPT
             panelMode == ImePanelMode.NONE && lens.review == null && lens.phrase != null -> HeaderMode.PHRASE
             panelMode == ImePanelMode.NONE && lens.review == null && lens.lens != null -> HeaderMode.LENS
             panelMode == ImePanelMode.NONE && lens.review == null && lens.suggestions != null -> HeaderMode.SUGGEST
+            panelMode == ImePanelMode.NONE && lens.review == null && lens.prediction != null -> HeaderMode.PREDICT
             else -> HeaderMode.TABS
         }
         AnimatedContent(
@@ -436,6 +442,12 @@ internal fun KeyboardScreen(
                 } ?: Spacer(Modifier.height(ToolbarHeight))
                 HeaderMode.SUGGEST -> lens.suggestions?.let {
                     SuggestionStrip(it, onPick = lens::pickSuggestion)
+                } ?: Spacer(Modifier.height(ToolbarHeight))
+                HeaderMode.ACCEPT -> lens.accepting?.let {
+                    PredictionLine(it.words.take(it.accepted), it.words.drop(it.accepted), onAcceptAll = {})
+                } ?: Spacer(Modifier.height(ToolbarHeight))
+                HeaderMode.PREDICT -> lens.prediction?.let {
+                    PredictionLine(emptyList(), it.words, onAcceptAll = lens::acceptAll)
                 } ?: Spacer(Modifier.height(ToolbarHeight))
                 HeaderMode.TABS -> KeyboardTabs(
                     current = panelMode,
@@ -606,6 +618,7 @@ internal fun KeyboardScreen(
                 )
                 SpacebarGestureKey(
                     label = when {
+                        lens.accepting != null -> "← UNDO · MORE →"
                         spaceStatusLabel != null -> spaceStatusLabel!!
                         editDraft != null -> if (editDraft?.step == 0) "NAME" else editDraft!!.bodyLabel.uppercase()
                         panelMode == ImePanelMode.CAST -> "CAST"
@@ -614,13 +627,20 @@ internal fun KeyboardScreen(
                         panelMode != ImePanelMode.NONE -> ""
                         lens.phrase != null -> "↑ REPHRASE"
                         lens.lens != null -> "↑ VARIANTS"
+                        lens.prediction != null -> "→ " + lens.prediction!!.words.take(3).joinToString(" ")
+                        lens.suggestions?.slots?.getOrNull(1) != null -> "→ " + lens.suggestions!!.slots[1]!!.word
                         lens.typoCount > 0 -> "↑ FIX"
                         else -> ""
                     },
                     enableCursorGestures = !isInternalTypingActive(),
                     modifier = Modifier.weight(4.25f).height(KeyHeight),
                     onTap = { handleKeyInput(" ") },
-                    onMoveCursorBy = onMoveCursorBy,
+                    onMoveCursorBy = { steps ->
+                        when (lens.dragAccept(steps)) {
+                            -1 -> onMoveCursorBy(steps)
+                            1 -> keyFeedback?.step()
+                        }
+                    },
                     onBeginSelect = {
                         spaceStatusLabel = "SELECT"
                         onBeginWordSelection()
@@ -632,6 +652,7 @@ internal fun KeyboardScreen(
                     },
                     onCursorModeActive = { active ->
                         spaceStatusLabel = if (active) "CURSOR" else null
+                        if (!active) lens.endAccept()
                     },
                     onUndoTapForSelect = onBackspace,
                     onLadderStart = { anchor -> if (panelMode == ImePanelMode.NONE) lens.beginLadder(anchor) else 0 },

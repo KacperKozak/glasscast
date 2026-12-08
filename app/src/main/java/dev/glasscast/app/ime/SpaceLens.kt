@@ -56,6 +56,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** Text before the cursor the AI sees for next-word prediction. */
+private const val PREDICT_WINDOW = 300
+/** Spacebar cursor steps (12dp each) per accepted word. */
+private const val ACCEPT_STEP = 3
+
 /** Vertical distance per ladder rung, and the dead zone before the first one. */
 internal val RungPitch = 30.dp
 internal val RungDeadZone = 16.dp
@@ -95,6 +100,19 @@ internal data class ReviewItem(val typo: Typo, val on: Boolean)
 
 internal data class ReviewState(val snapshot: EditorSnapshot, val from: Int, val items: List<ReviewItem>)
 
+internal data class Prediction(val textBefore: String, val words: List<String>)
+
+internal data class AcceptDrag(
+    /** Absolute editor offset where the half-typed word (or the insertion) starts. */
+    val start: Int,
+    val partial: String,
+    val words: List<String>,
+    val accepted: Int,
+    val steps: Int,
+    /** Length of the text currently in the editor from [start] (partial or accepted words). */
+    val length: Int,
+)
+
 internal data class WordSuggestions(val snapshot: EditorSnapshot, val span: WordSpan, val slots: List<Suggestion?>)
 
 private data class AutoFix(val typed: String, val fixed: String)
@@ -119,6 +137,10 @@ internal class SpaceLensController(
     var typoCount by mutableIntStateOf(0); private set
     /** Suggestion strip for the word being typed (3 slots), null when not mid-word. */
     var suggestions by mutableStateOf<WordSuggestions?>(null); private set
+    /** AI guess of the next words at the end of the text (first one completes a half-typed word). */
+    var prediction by mutableStateOf<Prediction?>(null); private set
+    /** Spacebar drag right in progress: words accepted so far. */
+    var accepting by mutableStateOf<AcceptDrag?>(null); private set
 
     private var lastAuto: AutoFix? = null
     private var lastTypingAt = 0L
@@ -176,8 +198,12 @@ internal class SpaceLensController(
         updateSuggestions()
         delay(140)
         val e = engine.value ?: return
-        if (!editor.spellingEnabled || ladder != null) return
-        val snap = editor.snapshot() ?: return
+        if (ladder != null) return
+        if (!editor.spellingEnabled) {
+            typoCount = 0
+            return
+        }
+        val snap = editor.snapshot() ?: run { typoCount = 0; return }
         typoCount = withContext(Dispatchers.Default) { e.scan(snap.beforeCursor).size }
         if (review != null) return
         if (System.currentTimeMillis() - lastTypingAt < 450) return
@@ -276,6 +302,99 @@ internal class SpaceLensController(
     }
 
     fun clearSuggestions() { suggestions = null }
+
+    // ---- Next-word prediction (AI) and drag-right accept ----
+
+    /** After a typing pause, asks the AI how the text goes on. Restarted on every cursor change. */
+    suspend fun predictNext() {
+        if (accepting != null) return
+        if (!aiEnabled || !editor.spellingEnabled) {
+            prediction = null
+            return
+        }
+        val snap = editor.snapshot(before = PREDICT_WINDOW, after = 40)
+        val before = snap?.beforeCursor
+        if (snap == null || snap.hasSelection || snap.text.substring(snap.cursor).isNotBlank() || before.isNullOrBlank()) {
+            prediction = null
+            return
+        }
+        if (prediction?.textBefore == before) return
+        prediction = null
+        aiVariants.cachedNext(before)?.let { prediction = validPrediction(before, it); return }
+        delay(450)
+        if (System.currentTimeMillis() - lastTypingAt > 4000) return
+        prediction = validPrediction(before, aiVariants.nextWords(before))
+    }
+
+    private fun validPrediction(before: String, words: List<String>): Prediction? {
+        if (words.isEmpty()) return null
+        val partial = trailingWord(before)
+        if (partial != null) {
+            val first = words.first().trimEnd(',', '.', '!', '?', ';', ':')
+            // The first word must complete what was typed, else the guess is about something else.
+            if (first.length < partial.length || !dev.glasscast.app.core.text.foldWord(first).startsWith(dev.glasscast.app.core.text.foldWord(partial))) return null
+        }
+        return Prediction(before, words)
+    }
+
+    private fun trailingWord(before: String): String? =
+        engine.value?.words(before)?.lastOrNull()?.takeIf { it.end == before.length }?.word
+
+    /** Words a drag right would accept now: AI prediction, else the strip's center word. */
+    private fun acceptableWords(before: String): List<String>? {
+        prediction?.takeIf { it.textBefore == before }?.let { return it.words }
+        val center = suggestions?.slots?.getOrNull(1) ?: return null
+        return listOf(center.word)
+    }
+
+    /**
+     * Spacebar cursor drag. At the end of the text, moving right accepts predicted words one by
+     * one (moving back undoes them). Returns -1 when not handled (normal cursor move), 1 when
+     * the accepted word count changed, 0 otherwise.
+     */
+    fun dragAccept(steps: Int): Int {
+        val a = accepting ?: run {
+            if (steps <= 0) return -1
+            val snap = editor.snapshot(before = PREDICT_WINDOW, after = 40) ?: return -1
+            if (snap.hasSelection || snap.text.substring(snap.cursor).isNotBlank()) return -1
+            val before = snap.beforeCursor
+            val words = acceptableWords(before) ?: return -1
+            val partial = trailingWord(before).orEmpty()
+            AcceptDrag(snap.base + snap.cursor - partial.length, partial, words, 0, 0, partial.length)
+        }
+        val total = (a.steps + steps).coerceIn(0, a.words.size * ACCEPT_STEP)
+        val accepted = (total + ACCEPT_STEP - 1) / ACCEPT_STEP
+        if (accepted == a.accepted) {
+            accepting = a.copy(steps = total)
+            return 0
+        }
+        val text = if (accepted == 0) a.partial else a.words.take(accepted).joinToString(" ") + " "
+        val snap = editor.snapshot(before = PREDICT_WINDOW, after = 0) ?: return 0
+        val rel = a.start - snap.base
+        if (rel < 0 || rel + a.length > snap.text.length) return 0
+        editor.apply(snap, listOf(TextEdit(rel, rel + a.length, text)))
+        accepting = a.copy(steps = total, accepted = accepted, length = text.length)
+        lastTypingAt = System.currentTimeMillis()
+        return 1
+    }
+
+    /** Finger lifted: keep what was accepted; the rest of the prediction stays for the next drag. */
+    fun endAccept() {
+        val a = accepting ?: return
+        accepting = null
+        if (a.accepted == 0) return
+        val first = a.words.first()
+        if (a.partial.isNotEmpty() && !first.startsWith(a.partial, ignoreCase = true)) engine.value?.user?.accept(a.partial, first)
+        suggestions = null
+        val rest = a.words.drop(a.accepted)
+        val before = editor.snapshot(before = PREDICT_WINDOW, after = 0)?.beforeCursor
+        prediction = if (rest.isNotEmpty() && before != null) Prediction(before, rest) else null
+    }
+
+    /** Tap on the prediction line: accept all of it. */
+    fun acceptAll() {
+        if (dragAccept(ACCEPT_STEP * 10) >= 0) endAccept()
+    }
 
     fun dismissLens() {
         aiJob?.cancel()
@@ -413,6 +532,9 @@ internal class SpaceLensController(
     fun reset() {
         dismissLens()
         suggestions = null
+        prediction = null
+        accepting = null
+        typoCount = 0
         ladder = null
         review = null
         lastAuto = null
@@ -722,5 +844,38 @@ internal fun SuggestionStrip(suggestions: WordSuggestions, onPick: (Suggestion) 
                 }
             }
         }
+    }
+}
+
+/**
+ * Predicted continuation: accepted words (bright) then the rest (gray). Tap accepts everything;
+ * dragging right on the spacebar accepts word by word.
+ */
+@Composable
+internal fun PredictionLine(accepted: List<String>, rest: List<String>, onAcceptAll: () -> Unit) {
+    val accent = LocalGlassTint.current.color
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(ToolbarHeight)
+            .clip(GlassShapes.Key)
+            .clickable(onClick = onAcceptAll)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = buildAnnotatedString {
+                if (accepted.isNotEmpty()) {
+                    withStyle(SpanStyle(color = accent, fontWeight = FontWeight.SemiBold)) { append(accepted.joinToString(" ")) }
+                    if (rest.isNotEmpty()) append("  ")
+                }
+                withStyle(SpanStyle(color = GlassColors.TextSubtle)) { append(rest.joinToString(" ")) }
+            },
+            fontSize = 16.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Text("→", color = GlassColors.TextSubtle, fontSize = 15.sp)
     }
 }

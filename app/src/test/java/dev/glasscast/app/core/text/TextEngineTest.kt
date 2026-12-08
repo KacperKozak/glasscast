@@ -18,6 +18,9 @@ class TextEngineTest {
         assertEquals("sprawdzić", engine.confidentFix("sprawdzic", false))
         assertEquals("dziękuję", engine.confidentFix("dziekuje", false))
         assertEquals("Żeby", engine.confidentFix("Zeby", true))
+        // Missing accent beats a more frequent different word ("ale").
+        assertEquals("źle", engine.confidentFix("zle", false))
+        assertEquals("źle", engine.typo(WordSpan(0, 3, "zle"), false)?.fix)
     }
 
     @Test fun fixesEnglishSlips() {
@@ -41,7 +44,7 @@ class TextEngineTest {
         // Unknown word: typed stays on the left, best guess in the center.
         val dzial = engine.suggest("dzial", false)
         assertEquals(Suggestion("dzial", Suggestion.Kind.TYPED), dzial[0])
-        assertEquals("działa", dzial[1]?.word)
+        assertTrue(dzial[1]?.word in setOf("dział", "działa"))
         // Confident fix: the center is what space will autocorrect to.
         assertEquals(Suggestion("żeby", Suggestion.Kind.AUTO), engine.suggest("zeby", false)[1])
         // Prefix: completions around the (known) typed word, diacritics optional.

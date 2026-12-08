@@ -28,6 +28,30 @@ class AiVariants(private val provider: AiProvider) {
 
     private fun key(target: String, context: String) = target + "\u0000" + context
 
+    private val nextCache = object : LinkedHashMap<String, List<String>>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<String>>?) = size > 32
+    }
+
+    fun cachedNext(textBefore: String): List<String>? = synchronized(nextCache) { nextCache[textBefore] }
+
+    /**
+     * Likely next words after [textBefore] (the text up to the cursor). When it ends mid-word,
+     * the first returned word is that word completed. Empty when the provider has no idea.
+     */
+    suspend fun nextWords(textBefore: String): List<String> {
+        cachedNext(textBefore)?.let { return it }
+        val midWord = textBefore.lastOrNull()?.isLetter() == true
+        val input = "Text so far: «$textBefore»\nEnds mid-word: ${if (midWord) "yes" else "no"}"
+        val words = provider.transform(NEXT_PROMPT, input).getOrNull().orEmpty()
+            .lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
+            .trim().trim('«', '»', '"', '“', '”')
+            .split(Regex("\\s+"))
+            .filter { it.isNotEmpty() }
+            .take(6)
+        if (words.isNotEmpty()) synchronized(nextCache) { nextCache[textBefore] = words }
+        return words
+    }
+
     private companion object {
         const val WORD_PROMPT = "You help a mobile keyboard user pick a better word. Given a sentence and one word from it, " +
             "reply with up to 4 alternatives that fit the sentence: synonyms, a more precise or natural word, the correct " +
@@ -37,5 +61,10 @@ class AiVariants(private val provider: AiProvider) {
             "fragment of it, reply with 3 alternative versions of only that fragment that fit in place: clearer, more " +
             "natural, or more concise. Keep the language (Polish or English) and the tone. One per line, no numbering, " +
             "no quotes, no explanations."
+        const val NEXT_PROMPT = "You are a mobile keyboard's next-words predictor. Given the text typed so far, " +
+            "predict how the user most likely continues it: reply with only the next 2 to 6 words, on one line. " +
+            "If the text ends mid-word, the first word of your reply must be that word completed (the whole word, " +
+            "not just the missing letters). Same language (Polish or English), spelling with proper diacritics, " +
+            "and the user's tone. No quotes, no explanations."
     }
 }

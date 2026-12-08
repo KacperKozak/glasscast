@@ -98,12 +98,15 @@ class Lexicon private constructor(
         if (best.isEmpty() && folded.length >= 5) {
             for ((e1, c1) in edits1) for ((e2, c2) in edits(e1)) offer(e2, c1 + c2)
         }
+        // Same letters minus Polish marks ("zle" → "źle") is by far the most common slip, so it
+        // outranks any different word ("ale"), however frequent, unless it is a rarity.
+        fun accentOnly(w: String) = foldWord(w) == folded && scores.getValue(w) > ACCENT_MIN_SCORE
         return best.entries
             .map { (w, c) ->
                 val cost = (c - boost(w)).coerceAtLeast(0f)
                 Fix(w.matchCase(typed), cost, scores.getValue(w) - cost * COST_WEIGHT)
             }
-            .sortedByDescending { it.score }
+            .sortedWith(compareByDescending<Fix> { accentOnly(it.word.lowercase()) }.thenByDescending { it.score })
             .take(limit)
     }
 
@@ -132,6 +135,7 @@ class Lexicon private constructor(
         const val DIACRITIC_COST = 0.2f
         const val COST_WEIGHT = 1.6f
         const val COMPLETION_LETTER_COST = 0.08f
+        private const val ACCENT_MIN_SCORE = -6.5f
         private const val ALPHABET = "abcdefghijklmnopqrstuvwxyz"
         private val ROWS = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
         private val POS: Map<Char, Pair<Int, Int>> = buildMap {

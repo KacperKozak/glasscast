@@ -94,8 +94,10 @@ class TextEngine(private val lexicon: Lexicon, val user: UserWords = InMemoryUse
         val second = f.getOrNull(1)
         val margin = if (second == null) Float.MAX_VALUE else best.score - second.score
         val diacriticOnly = foldWord(best.word) == foldWord(word)
+        // Accent fixes rank first by design; only another accent form ("sad" → sąd / sad?) competes.
+        val accentRival = second?.takeIf { foldWord(it.word) == foldWord(word) }
         return when {
-            diacriticOnly -> best.word.takeIf { margin >= 0.3f }
+            diacriticOnly -> best.word.takeIf { accentRival == null || best.score - accentRival.score >= 0.25f }
             word.any { it in POLISH } -> null
             word.length < 4 -> null
             best.cost > 1.1f -> null

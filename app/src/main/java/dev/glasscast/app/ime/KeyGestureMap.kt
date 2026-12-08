@@ -22,13 +22,13 @@ object KeyGestureMap {
         // Row 1
         KeyGestureSpec("q", up = "Q", down = "1", extendedDown = listOf("1", "!", "~", "`")),
         KeyGestureSpec("w", up = "W", down = "2", extendedDown = listOf("2", "@", "#", "€")),
-        KeyGestureSpec("e", up = "E", left = "ę", right = "ę", down = "3", hint = "ę", extendedDown = listOf("3", "€", "#", "ę"), holdPopup = listOf("ę", "3", "€", "é", "è")),
+        KeyGestureSpec("e", up = "E", left = "ę", right = "ę", down = "3", hint = "ę", extendedDown = listOf("3", "€", "#", "ę"), holdPopup = listOf("3", "ę", "€", "é", "è")),
         KeyGestureSpec("r", up = "R", down = "4", extendedDown = listOf("4", "$", "£", "¥")),
         KeyGestureSpec("t", up = "T", down = "5", extendedDown = listOf("5", "%", "^", "°")),
         KeyGestureSpec("y", up = "Y", down = "6", extendedDown = listOf("6", "^", "&", "*")),
         KeyGestureSpec("u", up = "U", down = "7", extendedDown = listOf("7", "&", "ü", "ú"), holdPopup = listOf("7", "ü", "ú", "ù")),
         KeyGestureSpec("i", up = "I", down = "8", extendedDown = listOf("8", "*", "(", ")")),
-        KeyGestureSpec("o", up = "O", left = "ó", right = "ó", down = "9", hint = "ó", extendedDown = listOf("9", "(", "ó", "ö"), holdPopup = listOf("ó", "9", "ö", "ø")),
+        KeyGestureSpec("o", up = "O", left = "ó", right = "ó", down = "9", hint = "ó", extendedDown = listOf("9", "(", "ó", "ö"), holdPopup = listOf("9", "ó", "ö", "ø")),
         KeyGestureSpec("p", up = "P", down = "0", extendedDown = listOf("0", ")", "_", "-")),
         // Row 2
         KeyGestureSpec("a", up = "A", left = "ą", right = "ą", down = "@", hint = "ą", extendedDown = listOf("@", "#", "$", "%", "&"), holdPopup = listOf("ą", "@", "á", "ä")),
