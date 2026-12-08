@@ -466,7 +466,10 @@ internal class SpaceLensController(
         "402" in message || "credit" in message.lowercase() -> "AI · NO CREDITS"
         "401" in message || "403" in message || "API key" in message -> "AI · CHECK KEY"
         "429" in message -> "AI · RATE LIMITED"
-        else -> "AI · OFFLINE"
+        "timed out" in message -> "AI · TOO SLOW"
+        "no text" in message -> "AI · NO ANSWER"
+        "Could not reach" in message -> "AI · OFFLINE"
+        else -> "AI · ERROR"
     }
 
     private fun trailingWord(before: String): String? =
