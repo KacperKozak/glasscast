@@ -5,6 +5,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -72,6 +75,8 @@ internal data class KeyOverlayState(
     val title: String,
     val options: List<String>,
     val selectedIndex: Int,
+    /** Pressed key bounds in root coordinates; the bubble floats right above it. */
+    val anchor: Rect = Rect.Zero,
 )
 
 /** Idle key fill: none. Keys are bare labels; only the spacebar keeps a faint bar. */
@@ -92,6 +97,18 @@ internal fun Modifier.keyCap(pressed: Boolean, fill: Color): Modifier {
     return this
         .clip(GlassShapes.Key)
         .background(lerp(fill, GlassColors.KeyPressed, press))
+}
+
+@Composable
+private fun KeyHint(text: String, modifier: Modifier) {
+    Text(
+        text = text,
+        color = GlassColors.TextSubtle,
+        fontSize = 10.sp,
+        lineHeight = 11.sp,
+        maxLines = 1,
+        modifier = modifier,
+    )
 }
 
 @Composable
@@ -237,6 +254,7 @@ internal fun GestureKeyCap(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     var pressed by remember { mutableStateOf(false) }
+    var bounds by remember { mutableStateOf(Rect.Zero) }
 
     val quickThresholdPx = with(density) { 22.dp.toPx() }
     val deepThresholdPx = with(density) { 56.dp.toPx() }
@@ -245,6 +263,7 @@ internal fun GestureKeyCap(
     Box(
         modifier = modifier
             .keyCap(pressed, bgColor)
+            .onGloballyPositioned { bounds = it.boundsInRoot() }
             .pointerInput(spec) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -266,7 +285,7 @@ internal fun GestureKeyCap(
                                 overlayOptions = opts
                                 selectedIdx = 0
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onOverlayChange(KeyOverlayState(spec.base, opts, 0))
+                                onOverlayChange(KeyOverlayState(spec.base, opts, 0, bounds))
                             }
                         }
                     }
@@ -286,7 +305,7 @@ internal fun GestureKeyCap(
                             overlayOptions = spec.extendedDown
                             selectedIdx = 0
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onOverlayChange(KeyOverlayState(spec.base, spec.extendedDown, 0))
+                            onOverlayChange(KeyOverlayState(spec.base, spec.extendedDown, 0, bounds))
                         }
 
                         val opts = overlayOptions
@@ -301,6 +320,7 @@ internal fun GestureKeyCap(
                                         spec.base,
                                         opts,
                                         newIdx,
+                                        bounds,
                                     ),
                                 )
                             }
@@ -327,17 +347,11 @@ internal fun GestureKeyCap(
             },
         contentAlignment = Alignment.Center,
     ) {
-        if (spec.hint != null) {
-            Text(
-                text = spec.hint,
-                color = GlassColors.TextSubtle.copy(alpha = 0.7f),
-                fontSize = 9.sp,
-                lineHeight = 10.sp,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(end = 4.dp, top = 2.dp),
-            )
-        }
+        // Swipe-down symbol top-right, Polish letter (left/right swipe) top-left. '.' shows its !? flicks.
+        val symbolHint = if (spec.base == ".") spec.hint else spec.down
+        val letterHint = if (spec.base == ".") null else spec.hint
+        if (symbolHint != null) KeyHint(symbolHint, Modifier.align(Alignment.TopEnd).padding(end = 5.dp, top = 3.dp))
+        if (letterHint != null) KeyHint(letterHint, Modifier.align(Alignment.TopStart).padding(start = 5.dp, top = 3.dp))
         KeyLabel(spec.base)
     }
 }

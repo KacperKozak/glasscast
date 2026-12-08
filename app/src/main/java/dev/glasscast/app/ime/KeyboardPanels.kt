@@ -7,6 +7,10 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -50,48 +54,58 @@ import dev.glasscast.app.core.Snippet
 import dev.glasscast.app.ui.theme.GlassColors
 import dev.glasscast.app.ui.theme.LocalGlassTint
 import dev.glasscast.app.ui.theme.GlassShapes
-import dev.glasscast.app.ui.theme.glassSurface
 import dev.glasscast.app.ui.theme.tintWash
 
 internal enum class ImePanelMode { NONE, CAST, CLIPBOARD, SNIPPETS, AI }
 
-/** Floating strip shown for the 150ms hold popup and deep-drag symbol overlay. */
+/**
+ * Hold / deep-drag picker as a small bubble right above the pressed key (not a full-width strip).
+ * [hostOrigin] is the keyboard root's position in root coordinates; the bubble is clamped inside it.
+ */
 @Composable
-internal fun KeyOverlayStrip(overlay: KeyOverlayState) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 6.dp)
-            .glassSurface(GlassShapes.Pill, Color(0xF0161B29))
-            .padding(horizontal = 14.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Text(
-            text = overlay.title,
-            color = GlassColors.TextSubtle,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-        )
-        Spacer(Modifier.width(6.dp))
-        overlay.options.forEachIndexed { idx, opt ->
-            val selected = idx == overlay.selectedIndex
-            Box(
+internal fun KeyOverlayBubble(overlay: KeyOverlayState, hostOrigin: Offset, modifier: Modifier) {
+    val gap = with(LocalDensity.current) { 6.dp.roundToPx() }
+    val accent = LocalGlassTint.current.color
+    Layout(
+        modifier = modifier,
+        content = {
+            Row(
                 modifier = Modifier
-                    .then(
-                        if (selected) Modifier.tintWash(GlassShapes.Pill)
-                        else Modifier.clip(GlassShapes.Pill),
-                    )
-                    .padding(horizontal = 11.dp, vertical = 4.dp),
-                contentAlignment = Alignment.Center,
+                    .shadow(12.dp, GlassShapes.Key)
+                    .clip(GlassShapes.Key)
+                    .background(Color(0xFF232A3A))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Text(
-                    text = opt,
-                    color = if (selected) LocalGlassTint.current.color else GlassColors.TextPrimary,
-                    fontSize = 16.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                )
+                overlay.options.forEachIndexed { idx, opt ->
+                    val selected = idx == overlay.selectedIndex
+                    Box(
+                        modifier = Modifier
+                            .size(width = 34.dp, height = 42.dp)
+                            .clip(GlassShapes.Token)
+                            .background(if (selected) accent.copy(alpha = 0.22f) else Color.Transparent),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = opt,
+                            color = if (selected) accent else GlassColors.TextPrimary,
+                            fontSize = 19.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
+        },
+    ) { measurables, constraints ->
+        val placeable = measurables.first().measure(constraints.copy(minWidth = 0, minHeight = 0))
+        val key = overlay.anchor.translate(-hostOrigin)
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            // First option sits over the key; dragging right walks along the row.
+            val x = (key.left.toInt() - 4.dp.roundToPx())
+                .coerceIn(0, (constraints.maxWidth - placeable.width).coerceAtLeast(0))
+            val y = (key.top.toInt() - placeable.height - gap).coerceAtLeast(0)
+            placeable.place(x, y)
         }
     }
 }

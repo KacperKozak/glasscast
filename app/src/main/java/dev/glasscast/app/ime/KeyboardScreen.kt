@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.lerp
 import androidx.compose.runtime.DisposableEffect
@@ -275,6 +277,8 @@ internal fun KeyboardScreen(
         }
     }
 
+    var hostOrigin by remember { mutableStateOf(Offset.Zero) }
+    Box(Modifier.fillMaxWidth().onGloballyPositioned { hostOrigin = it.boundsInRoot().topLeft }) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -287,7 +291,6 @@ internal fun KeyboardScreen(
             .padding(start = 5.dp, end = 5.dp, top = 7.dp, bottom = 6.dp),
     ) {
         // Floating key gesture / 150ms hold overlay strip
-        keyOverlay?.let { KeyOverlayStrip(it) }
 
         // 1. Tabs: fixed row, Type in the middle.
         val reprompting = panelMode == ImePanelMode.AI && aiDiffSession?.repromptMode == true
@@ -504,5 +507,8 @@ internal fun KeyboardScreen(
         }
         }
         }
+    }
+        // Hold / drag picker floats over the keys, next to the finger.
+        keyOverlay?.let { KeyOverlayBubble(it, hostOrigin, Modifier.matchParentSize()) }
     }
 }
