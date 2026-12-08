@@ -312,7 +312,11 @@ internal fun ClipboardPanel(clips: List<ClipItem>, modifier: Modifier, onPick: (
     }
 }
 
-/** Snippets filling the key area: name on top, keyword below. Hold to edit; last tile adds one. */
+/**
+ * Snippets filling the key area. Each tile shows what it will actually insert (placeholders
+ * filled in), with its keyword in the top-right corner and the name beside it when it says more
+ * than the keyword. Hold to edit; the last tile adds one.
+ */
 @Composable
 internal fun SnippetsPanel(
     snippets: List<Snippet>,
@@ -321,22 +325,35 @@ internal fun SnippetsPanel(
     onEdit: (Snippet) -> Unit,
     onNew: () -> Unit,
 ) {
+    val accent = LocalGlassTint.current.color
     PanelGrid(modifier) {
         items(snippets, key = { it.id }) { snip ->
             PanelTile(onClick = { onPick(snip) }, onLongClick = { onEdit(snip) }) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    val showTitle = !snip.title.equals(snip.keyword.trimStart(';'), ignoreCase = true)
+                    Text(
+                        text = if (showTitle) snip.title else "",
+                        color = GlassColors.TextSubtle,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = snip.keyword,
+                        color = accent.copy(alpha = 0.85f),
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        modifier = Modifier.padding(start = 6.dp),
+                    )
+                }
                 Text(
-                    text = snip.title,
+                    text = snip.content(),
                     color = GlassColors.TextPrimary.copy(alpha = 0.92f),
                     fontSize = 14.sp,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = snip.keyword,
-                    color = GlassColors.TextSubtle,
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace,
-                    maxLines = 1,
                 )
             }
         }
