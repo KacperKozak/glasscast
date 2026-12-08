@@ -126,6 +126,10 @@ internal fun KeyboardScreen(
     lens.editor = editor
     lens.aiEnabled = aiConfigured
     LaunchedEffect(cursorRevision) { lens.onCursorMoved() }
+    // Auto shift follows the cursor in the real field: on at a sentence start, off mid-sentence.
+    LaunchedEffect(cursorRevision, inputSession) {
+        if (editDraft == null && panelMode == ImePanelMode.NONE) shifted = editor.autoCaps()
+    }
     LaunchedEffect(cursorRevision, aiConfigured) { lens.predictNext() }
     val keyFeedback = LocalKeyFeedback.current
 
@@ -246,7 +250,7 @@ internal fun KeyboardScreen(
                 if (char != " ") lens.onTyped()
                 // A sentence ended and the space after it is in: the next letter starts capitalised.
                 if (handled && char in SENTENCE_END) {
-                    shifted = true
+                    shifted = editor.autoCaps()
                     return
                 }
             }
@@ -415,7 +419,8 @@ internal fun KeyboardScreen(
     LaunchedEffect(inputSession) {
         closePanel()
         lens.reset()
-        shifted = false
+        // Opens on a capital where a sentence starts (empty field), never in email / password fields.
+        shifted = editor.autoCaps()
         // New field: count its typos now (no selection change may arrive to trigger it).
         lens.onCursorMoved()
     }

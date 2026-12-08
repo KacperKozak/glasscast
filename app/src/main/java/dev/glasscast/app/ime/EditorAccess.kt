@@ -38,6 +38,12 @@ internal interface EditorAccess {
 
     /** Selects the whole field. */
     fun selectAll()
+
+    /**
+     * Shift should be on at the cursor: start of a sentence (or word / always, when the field asks
+     * for that). Never in emails, passwords, URLs or non-text fields.
+     */
+    fun autoCaps(): Boolean = false
 }
 
 internal class InputConnectionEditor(
@@ -64,6 +70,17 @@ internal class InputConnectionEditor(
                 else -> true
             }
         }
+
+    override fun autoCaps(): Boolean {
+        // Same fields spelling skips: emails, passwords, URLs, numbers.
+        if (!spellingEnabled) return false
+        val type = editorInfo()?.inputType ?: return false
+        val ic = connection() ?: return false
+        // Many apps (Compose fields especially) never set CAP_SENTENCES, so sentences always count.
+        val modes = InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
+            (type and (InputType.TYPE_TEXT_FLAG_CAP_WORDS or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS))
+        return runCatching { ic.getCursorCapsMode(modes) != 0 }.getOrDefault(false)
+    }
 
     override val incognito: Boolean
         get() = (editorInfo()?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
