@@ -2,7 +2,9 @@ package dev.glasscast.app.ime
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -26,12 +28,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -50,8 +47,6 @@ import com.adamglin.phosphoricons.regular.Backspace
 import dev.glasscast.app.ui.theme.GlassColors
 import dev.glasscast.app.ui.theme.LocalGlassTint
 import dev.glasscast.app.ui.theme.GlassShapes
-import dev.glasscast.app.ui.theme.keyFace
-import dev.glasscast.app.ui.theme.tintWash
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -66,43 +61,33 @@ internal data class KeyOverlayState(
     val selectedIndex: Int,
 )
 
+/** Idle key fill: none. Keys are bare labels; only the spacebar keeps a faint bar. */
+internal val KeyIdle: Color = Color.Transparent
+internal val SpaceIdle: Color = Color(0x0FFFFFFF)
+
 /**
- * Floating keycap face: borderless translucent fill that lifts and glows softly while pressed.
+ * Minimal keycap: no fill, rim or gloss at rest, just a soft rounded highlight while pressed.
+ * Draw-only, so pointer coordinates (and swipe thresholds) are never affected.
  */
 @Composable
 internal fun Modifier.keyCap(pressed: Boolean, fill: Color): Modifier {
-    val lift by animateFloatAsState(
+    val press by animateFloatAsState(
         targetValue = if (pressed) 1f else 0f,
-        animationSpec = tween(if (pressed) 50 else 160),
-        label = "Key lift",
+        animationSpec = tween(if (pressed) 40 else 180),
+        label = "Key press",
     )
-    val accent = LocalGlassTint.current.color
-    // Draw-only lift: unlike graphicsLayer scaling, this never alters pointer coordinates,
-    // so swipe/drag thresholds in the gesture keys stay exactly as specified.
     return this
-        .drawWithContent {
-            if (lift > 0f) {
-                val spread = 3.dp.toPx()
-                drawRoundRect(
-                    color = accent.copy(alpha = 0.14f * lift),
-                    topLeft = Offset(-spread, -spread),
-                    size = Size(size.width + spread * 2, size.height + spread * 2),
-                    cornerRadius = CornerRadius(12.dp.toPx() + spread),
-                )
-            }
-            val s = 1f + 0.045f * lift
-            scale(s) { this@drawWithContent.drawContent() }
-        }
-        .keyFace(lerp(fill, GlassColors.KeyPressed, lift))
+        .clip(GlassShapes.Key)
+        .background(lerp(fill, GlassColors.KeyPressed, press))
 }
 
 @Composable
-internal fun KeyLabel(text: String, fontSize: TextUnit = 19.sp, color: Color = GlassColors.TextPrimary) {
+internal fun KeyLabel(text: String, fontSize: TextUnit = 22.sp, color: Color = GlassColors.TextPrimary) {
     Text(
         text = text,
         color = color,
         fontSize = fontSize,
-        fontWeight = FontWeight.Normal,
+        fontWeight = FontWeight.Light,
         maxLines = 1,
     )
 }
@@ -121,9 +106,9 @@ internal fun KeyIcon(
 internal fun SimpleKeyCap(
     label: String,
     modifier: Modifier = Modifier,
-    bgColor: Color = GlassColors.KeyBg,
+    bgColor: Color = KeyIdle,
     textColor: Color = GlassColors.TextPrimary,
-    fontSize: Int = 19,
+    fontSize: Int = 22,
     onClick: () -> Unit,
 ) {
     ActionKey(modifier = modifier, bgColor = bgColor, onClick = onClick) {
@@ -134,7 +119,7 @@ internal fun SimpleKeyCap(
 @Composable
 internal fun ActionKey(
     modifier: Modifier = Modifier,
-    bgColor: Color = GlassColors.KeyActionBg,
+    bgColor: Color = KeyIdle,
     onClick: () -> Unit,
     content: @Composable () -> Unit,
 ) {
@@ -157,8 +142,7 @@ internal fun EnterKey(modifier: Modifier = Modifier, onClick: () -> Unit) {
     val pressed by interaction.collectIsPressedAsState()
     Box(
         modifier = modifier
-            .keyCap(pressed, Color.Transparent)
-            .tintWash(GlassShapes.Key, 0.8f)
+            .keyCap(pressed, KeyIdle)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -185,7 +169,7 @@ internal fun NumpadSection(
     fun RowScope.Symbol(label: String, weight: Float = 0.95f) = SimpleKeyCap(
         label,
         Modifier.weight(weight).height(KeyHeight),
-        bgColor = GlassColors.KeyActionBg,
+        bgColor = KeyIdle,
         textColor = GlassColors.TextPrimary.copy(alpha = 0.8f),
         onClick = { onKey(label) },
     )
@@ -206,7 +190,7 @@ internal fun NumpadSection(
             SimpleKeyCap(
                 "ABC",
                 Modifier.weight(1.1f).height(KeyHeight),
-                bgColor = GlassColors.KeyActionBg,
+                bgColor = KeyIdle,
                 textColor = GlassColors.TextMuted,
                 fontSize = 13,
                 onClick = onSwitchToAbc,
@@ -232,7 +216,7 @@ internal fun NumpadSection(
 internal fun GestureKeyCap(
     spec: KeyGestureSpec,
     modifier: Modifier = Modifier,
-    bgColor: Color = GlassColors.KeyBg,
+    bgColor: Color = KeyIdle,
     onCommit: (String) -> Unit,
     onOverlayChange: (KeyOverlayState?) -> Unit,
 ) {
@@ -333,7 +317,7 @@ internal fun GestureKeyCap(
         if (spec.hint != null) {
             Text(
                 text = spec.hint,
-                color = LocalGlassTint.current.color.copy(alpha = 0.55f),
+                color = GlassColors.TextSubtle.copy(alpha = 0.7f),
                 fontSize = 9.sp,
                 lineHeight = 10.sp,
                 modifier = Modifier
@@ -368,7 +352,7 @@ internal fun BackspaceSelectKey(
 
     Box(
         modifier = modifier
-            .keyCap(pressed, GlassColors.KeyActionBg)
+            .keyCap(pressed, KeyIdle)
             .pointerInput(enableWordSelect) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -439,7 +423,7 @@ internal fun SpacebarGestureKey(
 
     Box(
         modifier = modifier
-            .keyCap(pressed, GlassColors.KeyBg)
+            .keyCap(pressed, SpaceIdle)
             .pointerInput(enableCursorGestures) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)

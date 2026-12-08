@@ -47,8 +47,8 @@ private val QWERTY_ROWS = listOf(
     listOf("z", "x", "c", "v", "b", "n", "m"),
 )
 
-/** Soft translucent backdrop with a faint specular hairline along the top edge. */
-private val KeyboardBackdrop = Brush.verticalGradient(listOf(GlassColors.KeyboardBgTop, GlassColors.KeyboardBg))
+/** Solid backdrop (keys have no fill, so nothing behind may show through) with a faint hairline on top. */
+private val KeyboardBackdrop = Brush.verticalGradient(listOf(GlassColors.KeyboardBgTop.copy(alpha = 1f), GlassColors.KeyboardBg.copy(alpha = 1f)))
 
 @Composable
 internal fun KeyboardScreen(
@@ -379,7 +379,7 @@ internal fun KeyboardScreen(
             KeyRow {
                 ActionKey(
                     modifier = Modifier.weight(1.45f).height(KeyHeight),
-                    bgColor = if (shifted) LocalGlassTint.current.color.copy(alpha = 0.22f) else GlassColors.KeyActionBg,
+                    bgColor = KeyIdle,
                     onClick = { shifted = !shifted },
                 ) {
                     KeyIcon(
@@ -413,7 +413,7 @@ internal fun KeyboardScreen(
                 SimpleKeyCap(
                     label = "123",
                     modifier = Modifier.weight(1.45f).height(KeyHeight),
-                    bgColor = GlassColors.KeyActionBg,
+                    bgColor = KeyIdle,
                     textColor = GlassColors.TextMuted,
                     fontSize = 13,
                     onClick = { numpadMode = true },
@@ -421,7 +421,7 @@ internal fun KeyboardScreen(
                 SimpleKeyCap(
                     label = ",",
                     modifier = Modifier.weight(0.9f).height(KeyHeight),
-                    bgColor = GlassColors.KeyActionBg,
+                    bgColor = KeyIdle,
                     onClick = { handleKeyInput(",") },
                 )
                 SpacebarGestureKey(
@@ -429,7 +429,7 @@ internal fun KeyboardScreen(
                         spaceStatusLabel != null -> spaceStatusLabel!!
                         panelMode == ImePanelMode.CAST -> "CAST"
                         panelMode == ImePanelMode.AI && aiDiffSession?.repromptMode == true -> "RE-PROMPT"
-                        else -> "GLASSCAST"
+                        else -> ""
                     },
                     enableCursorGestures = !isInternalTypingActive(),
                     modifier = Modifier.weight(4.25f).height(KeyHeight),
@@ -452,7 +452,7 @@ internal fun KeyboardScreen(
                 GestureKeyCap(
                     spec = dotSpec,
                     modifier = Modifier.weight(0.95f).height(KeyHeight),
-                    bgColor = GlassColors.KeyActionBg,
+                    bgColor = KeyIdle,
                     onCommit = ::handleKeyInput,
                     onOverlayChange = { keyOverlay = it },
                 )
