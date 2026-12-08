@@ -101,6 +101,7 @@ internal fun KeyboardScreen(
     val apps by appRepository.apps.collectAsState()
     val clips by clipboardStore.items.collectAsState()
     val snippets by snippetStore.snippets.collectAsState()
+    val snippetUsage by snippetStore.usage.collectAsState()
     val aiActions by aiActionStore.actions.collectAsState()
 
     var shifted by remember { mutableStateOf(false) }
@@ -222,6 +223,7 @@ internal fun KeyboardScreen(
         val (snippet, start) = SnippetStore.match(before, snippets) ?: return false
         val text = snippet.content()
         editor.apply(snap, listOf(TextEdit(start, snap.cursor, text)), cursorTo = start + text.length)
+        snippetStore.recordUse(snippet.id)
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         lens.onTyped()
         return true
@@ -648,9 +650,11 @@ internal fun KeyboardScreen(
                     closePanel()
                 }
                 ImePanelMode.SNIPPETS -> SnippetsPanel(
-                    snippets = snippets,
+                    // Ranked when the panel opens, so tiles don't move under the finger.
+                    snippets = remember(snippets) { SnippetStore.ranked(snippets, snippetUsage) },
                     modifier = panelArea,
                     onPick = { snip ->
+                        snippetStore.recordUse(snip.id)
                         onCommitText(snip.content())
                         closePanel()
                     },

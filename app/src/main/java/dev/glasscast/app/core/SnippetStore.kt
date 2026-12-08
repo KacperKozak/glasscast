@@ -46,6 +46,29 @@ class SnippetStore(context: Context) {
     private val _snippets = MutableStateFlow(load())
     val snippets: StateFlow<List<Snippet>> = _snippets.asStateFlow()
 
+    private val usagePrefs = context.getSharedPreferences("glasscast_snippet_usage", Context.MODE_PRIVATE)
+    private val _usage = MutableStateFlow(loadUsage())
+    /** id -> how much it's used, decaying with time (see [recordUse]). */
+    val usage: StateFlow<Map<String, Usage>> = _usage.asStateFlow()
+
+    data class Usage(val score: Double, val at: Long)
+
+    /** A snippet was inserted (tile or keyword): its score halves every two weeks, then gains 1. */
+    fun recordUse(id: String, now: Long = System.currentTimeMillis()) {
+        val old = _usage.value[id]
+        val score = (old?.let { decayed(it, now) } ?: 0.0) + 1.0
+        val next = _usage.value + (id to Usage(score, now))
+        _usage.value = next
+        usagePrefs.edit().putString(id, "$score;$now").apply()
+    }
+
+    private fun loadUsage(): Map<String, Usage> = usagePrefs.all.mapNotNull { (id, v) ->
+        val parts = (v as? String)?.split(';') ?: return@mapNotNull null
+        val score = parts.getOrNull(0)?.toDoubleOrNull() ?: return@mapNotNull null
+        val at = parts.getOrNull(1)?.toLongOrNull() ?: return@mapNotNull null
+        id to Usage(score, at)
+    }.toMap()
+
     fun expand(keyword: String): String? =
         _snippets.value.firstOrNull { it.keyword.equals(keyword, ignoreCase = true) }?.content()
 
@@ -63,7 +86,11 @@ class SnippetStore(context: Context) {
         save(updated)
     }
 
-    fun delete(id: String) = save(_snippets.value.filterNot { it.id == id })
+    fun delete(id: String) {
+        save(_snippets.value.filterNot { it.id == id })
+        _usage.value = _usage.value - id
+        usagePrefs.edit().remove(id).apply()
+    }
 
     private fun uniqueKeyword(base: String, others: List<Snippet>): String {
         var keyword = base
@@ -97,6 +124,14 @@ class SnippetStore(context: Context) {
     companion object {
         private const val KEY = "snippets"
         private val DEFAULT_IDS = setOf("date", "now", "shrug", "check", "pl")
+
+        private const val HALF_LIFE_MS = 14 * 24 * 60 * 60 * 1000.0
+
+        fun decayed(u: Usage, now: Long): Double = u.score * Math.pow(0.5, (now - u.at).coerceAtLeast(0) / HALF_LIFE_MS)
+
+        /** Most used (lately) first; never-used ones keep their order at the end. */
+        fun ranked(snippets: List<Snippet>, usage: Map<String, Usage>, now: Long = System.currentTimeMillis()): List<Snippet> =
+            snippets.sortedByDescending { s -> usage[s.id]?.let { decayed(it, now) } ?: 0.0 }
 
         fun defaultKeyword(title: String): String =
             title.lowercase().filter { it.isLetterOrDigit() }.ifEmpty { "snip" }.take(16)
