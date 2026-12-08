@@ -349,7 +349,8 @@ internal fun GestureKeyCap(
 /**
  * Backspace key:
  * - Tap -> normal delete (1 char or active selection)
- * - Drag left -> snapped word-by-word selection WITHOUT deleting on release
+ * - Drag left -> highlights word by word; release deletes the highlighted words.
+ *   Drag back to the start before releasing to cancel.
  */
 @Composable
 internal fun BackspaceSelectKey(
@@ -358,7 +359,7 @@ internal fun BackspaceSelectKey(
     onTap: () -> Unit,
     onBeginSelect: () -> Boolean,
     onUpdateSelect: (Int) -> Unit,
-    onEndSelect: () -> Unit,
+    onEndSelect: (delete: Boolean) -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
@@ -399,7 +400,7 @@ internal fun BackspaceSelectKey(
 
                     pressed = false
                     if (selecting) {
-                        onEndSelect()
+                        onEndSelect(lastWordSteps != 0)
                     } else {
                         onTap()
                     }

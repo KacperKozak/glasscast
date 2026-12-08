@@ -24,6 +24,7 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import dev.glasscast.app.GlassCastApp
 import dev.glasscast.app.ui.theme.GlassCastTheme
 
@@ -53,6 +54,8 @@ class GlassCastImeService :
     private var backHandler: (() -> Boolean)? = null
     private var backConsumed = false
     private var backCallback: Any? = null
+    /** Bumped each time the keyboard is shown for a new field; the UI resets to Type on change. */
+    private val inputSession = mutableIntStateOf(0)
     private val savedStateRegistryController = SavedStateRegistryController.create(this)
 
     override val lifecycle: Lifecycle get() = lifecycleRegistry
@@ -242,6 +245,7 @@ class GlassCastImeService :
                             }
                         },
                         setBackHandler = ::setBackHandler,
+                        inputSession = inputSession.intValue,
                     )
                 }
             }
@@ -286,6 +290,7 @@ class GlassCastImeService :
 
     override fun onStartInputView(editorInfo: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(editorInfo, restarting)
+        if (!restarting) inputSession.intValue++
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
         GlassCastApp.instance.clipboardStore.captureCurrent()

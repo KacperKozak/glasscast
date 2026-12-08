@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,6 +74,7 @@ internal fun KeyboardScreen(
     onEndWordSelection: () -> Unit,
     onEnter: () -> Unit,
     setBackHandler: ((() -> Boolean)?) -> Unit,
+    inputSession: Int,
 ) {
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -253,6 +255,12 @@ internal fun KeyboardScreen(
         }
     }
 
+    // Each time the keyboard opens for a field it starts on Type, never a leftover Cast / panel.
+    LaunchedEffect(inputSession) {
+        closePanel()
+        shifted = false
+    }
+
     // Only claim Back while something is open, so Back still hides the keyboard otherwise.
     val hasOpenLayer = panelMode != ImePanelMode.NONE
     DisposableEffect(hasOpenLayer) {
@@ -415,13 +423,17 @@ internal fun KeyboardScreen(
                     enableWordSelect = !isInternalTypingActive(),
                     onTap = ::handleBackspaceTap,
                     onBeginSelect = {
-                        spaceStatusLabel = "SELECT"
+                        spaceStatusLabel = "DELETE"
                         onBeginWordSelection()
                     },
                     onUpdateSelect = onUpdateWordSelection,
-                    onEndSelect = {
+                    onEndSelect = { delete ->
                         spaceStatusLabel = null
                         onEndWordSelection()
+                        if (delete) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onBackspace()
+                        }
                     },
                 )
             }
