@@ -305,14 +305,18 @@ internal fun RepromptBar(input: String, loading: Boolean, onSend: () -> Unit, on
                 .padding(start = 14.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = input.ifEmpty { "Type a tweak (e.g. more casual)…" },
-                color = if (input.isEmpty()) GlassColors.TextSubtle else GlassColors.TextPrimary,
-                fontSize = 14.sp,
-                maxLines = 1,
-                overflow = TextOverflow.StartEllipsis,
-                modifier = Modifier.weight(1f),
-            )
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                if (input.isEmpty()) BlinkingCaret()
+                Text(
+                    text = input.ifEmpty { "Type a tweak (e.g. more casual)…" },
+                    color = if (input.isEmpty()) GlassColors.TextSubtle else GlassColors.TextPrimary,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.StartEllipsis,
+                    modifier = Modifier.weight(1f, fill = false).padding(start = 2.dp),
+                )
+                if (input.isNotEmpty()) BlinkingCaret()
+            }
             Box(
                 modifier = Modifier
                     .size(32.dp)

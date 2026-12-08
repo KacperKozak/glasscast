@@ -3,6 +3,11 @@ package dev.glasscast.app.ime
 import androidx.compose.foundation.background
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -188,6 +193,33 @@ internal fun KeyboardTabs(current: ImePanelMode, onSelect: (ImePanelMode) -> Uni
     }
 }
 
+/** Blinking text cursor for the keyboard's own input fields (Cast, re-prompt). */
+@Composable
+internal fun BlinkingCaret(color: Color = LocalGlassTint.current.color) {
+    val blink = rememberInfiniteTransition(label = "Caret")
+    val alpha by blink.animateFloat(
+        initialValue = 1f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = keyframes {
+                durationMillis = 1000
+                1f at 0
+                1f at 500
+                0f at 520
+                0f at 980
+            },
+        ),
+        label = "Caret alpha",
+    )
+    Box(
+        Modifier
+            .width(2.dp)
+            .height(18.dp)
+            .graphicsLayer { this.alpha = alpha }
+            .background(color, GlassShapes.Pill),
+    )
+}
+
 /** Round ✕ at the right end of an input bar. */
 @Composable
 internal fun BarCloseButton(onClick: () -> Unit, description: String) {
@@ -230,10 +262,11 @@ internal fun CastBar(
                 .clip(GlassShapes.Pill)
                 .background(PanelFill)
                 .padding(start = 14.dp, end = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (query.isEmpty()) {
+                BlinkingCaret()
                 Text(
                     text = "Cast: calc, clip, snippet, app…",
                     color = GlassColors.TextSubtle,
@@ -252,6 +285,8 @@ internal fun CastBar(
                     overflow = TextOverflow.StartEllipsis,
                     modifier = Modifier.widthIn(max = 120.dp),
                 )
+                BlinkingCaret()
+                Spacer(Modifier.width(8.dp))
                 LazyRow(
                     modifier = Modifier.weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
