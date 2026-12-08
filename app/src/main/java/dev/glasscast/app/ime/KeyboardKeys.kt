@@ -475,7 +475,8 @@ internal fun SpacebarGestureKey(
     onCursorModeActive: (Boolean) -> Unit,
     onUndoTapForSelect: () -> Unit = {},
     onLadderStart: (anchorInRoot: Offset) -> Int = { 0 },
-    onLadderStep: (Int) -> Unit = {},
+    /** Returns the rung actually reached (the list may be shorter than the finger travel). */
+    onLadderStep: (Int) -> Int = { it },
     onLadderEnd: (apply: Boolean) -> Unit = {},
     /** A drag right is starting at the end of the text: true when predicted words can be taken (aim mode). */
     onAcceptBegin: () -> Boolean = { false },
@@ -585,11 +586,12 @@ internal fun SpacebarGestureKey(
 
                         if (ladderMode) {
                             val rise = ladderAnchorY - change.position.y
-                            val step = if (rise < deadPx) 0 else (((rise - deadPx) / pitchPx).toInt() + 1).coerceAtMost(ladderRungs)
-                            if (step != ladderStepNow) {
-                                ladderStepNow = step
+                            val step = if (rise < deadPx) 0 else (((rise - deadPx) / pitchPx).toInt() + 1).coerceAtMost(MAX_RUNGS)
+                            // Rows can still arrive (AI) while the finger is up there; the controller says how far it got.
+                            val reached = ladderStep(step)
+                            if (reached != ladderStepNow) {
+                                ladderStepNow = reached
                                 keyFeedback?.step()
-                                ladderStep(step)
                             }
                             continue
                         }
@@ -673,7 +675,7 @@ internal fun SpacebarGestureKey(
 
 /** Thin glow sliding along the bottom of the spacebar while AI is thinking. */
 @Composable
-private fun LoadingSweep(modifier: Modifier) {
+internal fun LoadingSweep(modifier: Modifier) {
     val tint = LocalGlassTint.current.color
     val t by rememberInfiniteTransition(label = "sweep").animateFloat(
         initialValue = 0f,

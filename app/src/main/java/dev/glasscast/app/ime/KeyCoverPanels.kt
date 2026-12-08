@@ -18,6 +18,8 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
@@ -184,6 +186,72 @@ private fun FitRow(content: @Composable () -> Unit) {
                 p.placeRelative(x, (height - p.height) / 2)
                 x += p.width + gap
             }
+        }
+    }
+}
+
+/**
+ * Swipe up on the spacebar over a word or selection: its variants as fixed rows over the keys,
+ * first one at the bottom by the thumb, like the prediction aim. Rows never move or resize; one
+ * ring glides to the row the finger is at. AI answers fill empty rows above as they land, and the
+ * row still waiting shows the same sweep as the spacebar.
+ */
+@Composable
+internal fun LadderPanel(ladder: LadderState, modifier: Modifier = Modifier) {
+    val accent = LocalGlassTint.current.color
+    val tops = remember { mutableStateMapOf<Int, Pair<Float, Float>>() }
+    Box(modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 4.dp)) {
+        Column(Modifier.fillMaxSize()) {
+            for (slot in MAX_RUNGS - 1 downTo 0) {
+                val rung = ladder.rungs.getOrNull(slot)
+                val n = slot + 1
+                val color = when {
+                    rung == null -> Color.Transparent
+                    n == ladder.step -> GlassColors.TextPrimary
+                    ladder.kind == LadderKind.FIX && n < ladder.step -> accent.copy(alpha = 0.75f)
+                    rung.ai || rung.review -> accent.copy(alpha = 0.7f)
+                    else -> GlassColors.TextPrimary.copy(alpha = 0.7f)
+                }
+                val text by animateColorAsState(color, tween(90), label = "rungText")
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .onGloballyPositioned { tops[slot] = it.positionInParent().y to it.size.height.toFloat() },
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    when {
+                        rung == null -> Unit
+                        rung.pending -> LoadingSweep(Modifier.fillMaxWidth())
+                        else -> Text(
+                            text = rung.label,
+                            color = text,
+                            fontSize = 15.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                        )
+                    }
+                }
+            }
+        }
+        val target = tops[ladder.step - 1]
+        val spec = tween<Float>(110, easing = FastOutSlowInEasing)
+        val y by animateFloatAsState(target?.first ?: 0f, spec, label = "rungY")
+        val h by animateFloatAsState(target?.second ?: 0f, spec, label = "rungH")
+        val shown by animateFloatAsState(if (target != null) 1f else 0f, tween(90), label = "rungRing")
+        if (shown > 0f) {
+            val density = LocalDensity.current
+            Box(
+                Modifier
+                    .offset { IntOffset(0, y.roundToInt()) }
+                    .fillMaxWidth()
+                    .height(with(density) { h.toDp() })
+                    .alpha(shown)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color.White.copy(alpha = 0.05f))
+                    .border(1.5.dp, accent, RoundedCornerShape(8.dp)),
+            )
         }
     }
 }

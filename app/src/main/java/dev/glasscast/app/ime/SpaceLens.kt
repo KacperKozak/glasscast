@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -95,7 +96,7 @@ internal fun nextCase(s: String): String {
 /** Vertical distance per ladder rung, and the dead zone before the first one. */
 internal val RungPitch = 30.dp
 internal val RungDeadZone = 16.dp
-private const val MAX_RUNGS = 6
+internal const val MAX_RUNGS = 6
 
 internal enum class LadderKind { FIX, VARIANT, PHRASE }
 
@@ -435,6 +436,8 @@ internal class SpaceLensController(
             } else {
                 lens?.takeIf { it.span.word == target }?.let { lens = it.copy(ai = result, aiLoading = false) }
             }
+            // A swipe-up already open shows them as they land.
+            refreshLadder()
         }
     }
 
@@ -731,17 +734,11 @@ internal class SpaceLensController(
         val p = phrase
         val l = lens
         val state = when {
-            p != null -> {
-                val rungs = p.ai.map { Rung(it) }.toMutableList()
-                if (p.aiLoading) rungs += Rung("Thinking…", pending = true)
-                rungs += Rung("✦ Open in AI", ai = true)
-                LadderState(LadderKind.PHRASE, rungs.take(MAX_RUNGS), 0, anchor, "Rephrase", null)
-            }
+            p != null -> LadderState(LadderKind.PHRASE, phraseRungs(p), 0, anchor, "Rephrase", null)
             l != null -> {
-                val rungs = l.variants.map { Rung(it) }.toMutableList()
-                if (l.aiLoading) rungs += Rung("Thinking…", pending = true)
+                val rungs = variantRungs(l)
                 if (rungs.isEmpty()) return 0
-                LadderState(LadderKind.VARIANT, rungs.take(MAX_RUNGS), 0, anchor, "Replace “${l.span.word}”", null)
+                LadderState(LadderKind.VARIANT, rungs, 0, anchor, "Replace “${l.span.word}”", null)
             }
             else -> {
                 val snap = editor.snapshot(before = 600, after = 0) ?: return 0
@@ -758,10 +755,41 @@ internal class SpaceLensController(
         return state.rungs.size
     }
 
-    fun stepLadder(step: Int) {
+    private fun phraseRungs(p: PhraseLens): List<Rung> {
+        val rungs = p.ai.map { Rung(it) }.toMutableList()
+        if (p.aiLoading) rungs += Rung("Thinking…", pending = true)
+        rungs += Rung("✦ Open in AI", ai = true)
+        return rungs.take(MAX_RUNGS)
+    }
+
+    private fun variantRungs(l: WordLens): List<Rung> {
+        val rungs = l.variants.map { Rung(it) }.toMutableList()
+        if (l.aiLoading) rungs += Rung("Thinking…", pending = true)
+        return rungs.take(MAX_RUNGS)
+    }
+
+    /** AI answers landed while the ladder is open: rows already shown stay put, new ones fill in above. */
+    private fun refreshLadder() {
         val l = ladder ?: return
-        if (l.step == step) return
-        ladder = l.copy(step = step, preview = preview(l, step))
+        val fresh = when (l.kind) {
+            LadderKind.VARIANT -> lens?.let(::variantRungs)
+            LadderKind.PHRASE -> phrase?.let(::phraseRungs)
+            LadderKind.FIX -> null
+        } ?: return
+        val kept = l.rungs.filter { !it.pending && !it.ai }
+        val shown = kept.map { it.label }.toSet()
+        val rungs = (kept + fresh.filter { !it.pending && !it.ai && it.label !in shown } + fresh.filter { it.pending || it.ai }).take(MAX_RUNGS)
+        val step = l.step.coerceAtMost(rungs.size)
+        val next = l.copy(rungs = rungs, step = step)
+        ladder = next.copy(preview = preview(next, step))
+    }
+
+    /** Finger at rung [step] (0 = none); returns the rung actually shown (there may be fewer). */
+    fun stepLadder(step: Int): Int {
+        val l = ladder ?: return 0
+        val s = step.coerceIn(0, l.rungs.size)
+        if (l.step != s) ladder = l.copy(step = s, preview = preview(l, s))
+        return s
     }
 
     private fun preview(l: LadderState, step: Int): AnnotatedString? {
@@ -890,20 +918,18 @@ internal fun LadderHeader(ladder: LadderState) {
 /** Header when the cursor rests in a word: the word, its fixes, AI alternatives, ✕. */
 @Composable
 internal fun LensBar(lens: WordLens, onPick: (String) -> Unit, onClose: () -> Unit) {
-    ChipBar(onClose) {
+    ChipBar(onClose, loading = lens.aiLoading) {
         Chip(lens.span.word, ChipKind.CURRENT) {}
         lens.fixes.filter { it != lens.span.word }.forEach { Chip(it, ChipKind.FIX) { onPick(it) } }
         lens.ai.filter { it !in lens.fixes }.forEach { Chip(it, ChipKind.NORMAL) { onPick(it) } }
-        if (lens.aiLoading) Chip("✦ …", ChipKind.LOADING) {}
     }
 }
 
 /** Header while a fragment is selected: AI rephrasings to tap. */
 @Composable
 internal fun PhraseBar(phrase: PhraseLens, onPick: (String) -> Unit, onAi: () -> Unit, onClose: () -> Unit) {
-    ChipBar(onClose) {
+    ChipBar(onClose, loading = phrase.aiLoading) {
         phrase.ai.forEach { Chip(it, ChipKind.NORMAL) { onPick(it) } }
-        if (phrase.aiLoading) Chip("✦ rephrasing…", ChipKind.LOADING) {}
         Chip("✦ AI", ChipKind.FIX, onAi)
     }
 }
@@ -911,9 +937,12 @@ internal fun PhraseBar(phrase: PhraseLens, onPick: (String) -> Unit, onAi: () ->
 private enum class ChipKind { CURRENT, FIX, NORMAL, LOADING }
 
 @Composable
-private fun ChipBar(onClose: () -> Unit, chips: @Composable () -> Unit) {
+private fun ChipBar(onClose: () -> Unit, loading: Boolean = false, chips: @Composable () -> Unit) {
+    // While the AI is thinking, the same sweep as on the spacebar runs along the bottom.
+    Box(Modifier.fillMaxWidth().height(ToolbarHeight)) {
+    if (loading) LoadingSweep(Modifier.align(Alignment.BottomCenter))
     Row(
-        modifier = Modifier.fillMaxWidth().height(ToolbarHeight).padding(horizontal = 2.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
@@ -924,6 +953,7 @@ private fun ChipBar(onClose: () -> Unit, chips: @Composable () -> Unit) {
         Spacer(Modifier.width(6.dp))
         BarCloseButton(onClose, "Close")
     }
+}
 }
 
 @Composable
@@ -953,70 +983,6 @@ private fun Chip(text: String, kind: ChipKind, onClick: () -> Unit) {
             fontWeight = if (kind == ChipKind.FIX) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1,
         )
-    }
-}
-
-/**
- * Rungs rising from the finger, beside it (on the side with more room) so the finger never
- * hides the active one. Rung k sits exactly where the finger must be to select it.
- */
-@Composable
-internal fun LadderOverlay(ladder: LadderState, hostOrigin: Offset, modifier: Modifier) {
-    val accent = LocalGlassTint.current.color
-    Layout(
-        modifier = modifier,
-        content = {
-            ladder.rungs.forEachIndexed { i, rung ->
-                val k = i + 1
-                val active = k == ladder.step
-                val passed = ladder.kind == LadderKind.FIX && k < ladder.step && !rung.review
-                val scale by animateFloatAsState(if (active) 1f else 0.96f, label = "rung")
-                Box(
-                    modifier = Modifier
-                        .height(RungPitch - 4.dp)
-                        .clip(GlassShapes.Pill)
-                        .background(
-                            when {
-                                active -> accent
-                                passed -> accent.copy(alpha = 0.22f)
-                                else -> Color(0xF21B2234)
-                            },
-                        )
-                        .border(1.dp, if (active) accent else Color(0x1FFFFFFF), GlassShapes.Pill)
-                        .padding(horizontal = 12.dp)
-                        .alpha(if (rung.pending) 0.6f else scale),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = rung.label,
-                        color = when {
-                            active -> Color(0xFF0B0E16)
-                            passed -> Color.White
-                            else -> GlassColors.TextMuted
-                        },
-                        fontSize = 13.sp,
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        },
-    ) { measurables, constraints ->
-        val maxRungWidth = (constraints.maxWidth * 0.62f).toInt()
-        val placeables = measurables.map { it.measure(Constraints(maxWidth = maxRungWidth)) }
-        layout(constraints.maxWidth, constraints.maxHeight) {
-            val pitch = RungPitch.roundToPx()
-            val gap = 26.dp.roundToPx()
-            val x0 = ladder.anchor.x - hostOrigin.x
-            val bottom = ladder.anchor.y - hostOrigin.y - RungDeadZone.roundToPx()
-            val leftSide = x0 > constraints.maxWidth / 2
-            placeables.forEachIndexed { i, p ->
-                val y = (bottom - pitch * (i + 1) + 4.dp.roundToPx()).toInt()
-                val x = if (leftSide) (x0 - gap - p.width).toInt() else (x0 + gap).toInt()
-                p.place(x.coerceIn(0, (constraints.maxWidth - p.width).coerceAtLeast(0)), y)
-            }
-        }
     }
 }
 

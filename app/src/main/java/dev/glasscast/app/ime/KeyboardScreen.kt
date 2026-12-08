@@ -574,9 +574,10 @@ internal fun KeyboardScreen(
 
             // Rows 1-3. A panel can take their place (the spacebar row stays, so its gesture lives on).
             val acceptCover = lens.accepting
+            val ladderCover = lens.ladder
             val phraseCover = lens.phrase?.takeIf { panelMode == ImePanelMode.NONE && lens.review == null && editDraft == null }
             Box {
-                Column(Modifier.alpha(if (acceptCover != null || phraseCover != null) 0f else 1f)) {
+                Column(Modifier.alpha(if (acceptCover != null || ladderCover != null || phraseCover != null) 0f else 1f)) {
                     // Row 1
                     KeyRow { LetterKeys(QWERTY_ROWS[0], this) }
                     Spacer(Modifier.height(KeyRowGap))
@@ -622,6 +623,7 @@ internal fun KeyboardScreen(
                     }
                 }
                 when {
+                    ladderCover != null -> LadderPanel(ladderCover, Modifier.matchParentSize())
                     acceptCover != null -> AimPanel(acceptCover, lens.aimLayout, { lens.aimPoint }, Modifier.matchParentSize())
                     phraseCover != null -> PhrasePanel(
                         phraseCover,
@@ -710,6 +712,5 @@ internal fun KeyboardScreen(
     }
         // Hold / drag picker floats over the keys, next to the finger.
         keyOverlay?.let { KeyOverlayBubble(it, hostOrigin, Modifier.matchParentSize()) }
-        lens.ladder?.let { LadderOverlay(it, hostOrigin, Modifier.matchParentSize()) }
     }
 }
