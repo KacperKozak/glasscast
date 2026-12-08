@@ -8,6 +8,8 @@ import dev.glasscast.app.core.SpecialDataRepository
 import dev.glasscast.app.core.ai.AiActionStore
 import dev.glasscast.app.core.ai.AiProvider
 import dev.glasscast.app.core.ai.AiSettingsStore
+import dev.glasscast.app.core.ai.AiVariants
+import dev.glasscast.app.core.text.TextEngineHost
 import dev.glasscast.app.core.icons.AppIconMapper
 import dev.glasscast.app.core.icons.FavoritesStore
 import dev.glasscast.app.core.icons.GestureSlotsStore
@@ -24,6 +26,8 @@ class GlassCastApp : Application() {
     lateinit var aiSettingsStore: AiSettingsStore
         private set
     lateinit var aiProvider: AiProvider
+    lateinit var aiVariants: AiVariants
+    lateinit var textEngine: TextEngineHost
         private set
     lateinit var aiActionStore: AiActionStore
         private set
@@ -47,6 +51,8 @@ class GlassCastApp : Application() {
         snippetStore = SnippetStore(this)
         aiSettingsStore = AiSettingsStore(this)
         aiProvider = AiProvider(aiSettingsStore)
+        aiVariants = AiVariants(aiProvider)
+        textEngine = TextEngineHost(this)
         aiActionStore = AiActionStore(this)
         appIconMapper = AppIconMapper(this)
         favoritesStore = FavoritesStore(this)

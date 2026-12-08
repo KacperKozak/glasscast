@@ -148,7 +148,7 @@ private val IME_TABS = listOf(
 
 /** Text-only tabs with a soft pill that springs under the active one. The row never changes shape. */
 @Composable
-internal fun KeyboardTabs(current: ImePanelMode, onSelect: (ImePanelMode) -> Unit) {
+internal fun KeyboardTabs(current: ImePanelMode, onSelect: (ImePanelMode) -> Unit, typoBadge: Int = 0) {
     val accent = LocalGlassTint.current.color
     BoxWithConstraints(
         modifier = Modifier
@@ -190,13 +190,25 @@ internal fun KeyboardTabs(current: ImePanelMode, onSelect: (ImePanelMode) -> Uni
                         ) { onSelect(tab.mode) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text = tab.label,
-                        color = color,
-                        fontSize = 14.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        maxLines = 1,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = tab.label,
+                            color = color,
+                            fontSize = 14.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1,
+                        )
+                        // Typos waiting before the cursor; tapping Type again opens the review.
+                        if (tab.mode == ImePanelMode.NONE && typoBadge > 0) {
+                            Text(
+                                text = " · $typoBadge",
+                                color = GlassColors.Rose,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
             }
         }

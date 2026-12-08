@@ -26,6 +26,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import dev.glasscast.app.GlassCastApp
+import dev.glasscast.app.core.ai.parseAiBaseUrl
 import dev.glasscast.app.ui.theme.GlassCastTheme
 
 internal data class RewriteTarget(
@@ -56,6 +57,11 @@ class GlassCastImeService :
     private var backCallback: Any? = null
     /** Bumped each time the keyboard is shown for a new field; the UI resets to Type on change. */
     private val inputSession = mutableIntStateOf(0)
+    /** Bumped on every cursor / selection move, so the keyboard can look at the word there. */
+    private val cursorRevision = mutableIntStateOf(0)
+    private val editor = InputConnectionEditor({ currentInputConnection }, { currentInputEditorInfo }).also {
+        it.absoluteSelectionStart = { minOf(selStart, selEnd) }
+    }
     private val savedStateRegistryController = SavedStateRegistryController.create(this)
 
     override val lifecycle: Lifecycle get() = lifecycleRegistry
@@ -92,7 +98,10 @@ class GlassCastImeService :
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
         selStart = newSelStart.coerceAtLeast(0)
         selEnd = newSelEnd.coerceAtLeast(0)
-        if (oldSelStart != newSelStart || oldSelEnd != newSelEnd) editorRevision++
+        if (oldSelStart != newSelStart || oldSelEnd != newSelEnd) {
+            editorRevision++
+            cursorRevision.intValue++
+        }
     }
 
     private fun readFullTextAndCursor(): Pair<String, Pair<Int, Int>>? {
@@ -215,6 +224,13 @@ class GlassCastImeService :
                         snippetStore = app.snippetStore,
                         aiActionStore = app.aiActionStore,
                         aiProvider = app.aiProvider,
+                        aiVariants = app.aiVariants,
+                        textEngine = app.textEngine,
+                        aiConfigured = app.aiSettingsStore.config.collectAsState().value.let {
+                            it.apiKey.isNotBlank() || parseAiBaseUrl(it.baseUrl)?.host in setOf("localhost", "127.0.0.1", "10.0.2.2")
+                        },
+                        editor = editor,
+                        cursorRevision = cursorRevision.intValue,
                         readRewriteTarget = ::readRewriteTarget,
                         onCommitText = { text ->
                             currentInputConnection?.commitText(text, 1)

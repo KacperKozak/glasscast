@@ -1,0 +1,641 @@
+package dev.glasscast.app.ime
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.glasscast.app.core.ai.AiVariants
+import dev.glasscast.app.core.text.TextEngine
+import dev.glasscast.app.core.text.Typo
+import dev.glasscast.app.core.text.WordSpan
+import dev.glasscast.app.ui.theme.GlassColors
+import dev.glasscast.app.ui.theme.GlassShapes
+import dev.glasscast.app.ui.theme.LocalGlassTint
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Vertical distance per ladder rung, and the dead zone before the first one. */
+internal val RungPitch = 30.dp
+internal val RungDeadZone = 16.dp
+private const val MAX_RUNGS = 6
+
+internal enum class LadderKind { FIX, VARIANT, PHRASE }
+
+internal data class Rung(val label: String, val review: Boolean = false, val ai: Boolean = false, val pending: Boolean = false)
+
+internal data class LadderState(
+    val kind: LadderKind,
+    val rungs: List<Rung>,
+    val step: Int,
+    /** Where the finger started, in root coordinates. */
+    val anchor: Offset,
+    val title: String,
+    val preview: AnnotatedString?,
+)
+
+/** Cursor rests in a word: its fixes (local, instant) and AI alternatives (async). */
+internal data class WordLens(
+    val snapshot: EditorSnapshot,
+    val span: WordSpan,
+    val fixes: List<String>,
+    val ai: List<String>,
+    val aiLoading: Boolean,
+) {
+    val variants: List<String> get() = (fixes + ai).distinct().filter { it != span.word }
+}
+
+/** A selected fragment and its AI rephrasings. */
+internal data class PhraseLens(val snapshot: EditorSnapshot, val ai: List<String>, val aiLoading: Boolean) {
+    val text: String get() = snapshot.selected
+}
+
+internal data class ReviewItem(val typo: Typo, val on: Boolean)
+
+internal data class ReviewState(val snapshot: EditorSnapshot, val from: Int, val items: List<ReviewItem>)
+
+private data class AutoFix(val typed: String, val fixed: String)
+
+/**
+ * Brains of the spacebar lens: autocorrect on space (with backspace-undo), the word / phrase
+ * lens when the cursor moves, the swipe-up ladder, and the review panel. UI state lives in
+ * Compose snapshot state so the keyboard recomposes on change.
+ */
+internal class SpaceLensController(
+    private val engine: StateFlow<TextEngine?>,
+    private val aiVariants: AiVariants,
+    private val scope: CoroutineScope,
+) {
+    lateinit var editor: EditorAccess
+    var aiEnabled: Boolean = false
+
+    var lens by mutableStateOf<WordLens?>(null); private set
+    var phrase by mutableStateOf<PhraseLens?>(null); private set
+    var ladder by mutableStateOf<LadderState?>(null); private set
+    var review by mutableStateOf<ReviewState?>(null); private set
+    var typoCount by mutableIntStateOf(0); private set
+
+    private var lastAuto: AutoFix? = null
+    private var lastTypingAt = 0L
+    private var aiJob: Job? = null
+    private var ladderTypos: List<Typo> = emptyList()
+    private var ladderSnapshot: EditorSnapshot? = null
+
+    private val enabled get() = engine.value != null && editor.spellingEnabled
+
+    /** A character key was typed: lenses step aside while the user is typing. */
+    fun onTyped() {
+        lastTypingAt = System.currentTimeMillis()
+        lastAuto = null
+        dismissLens()
+    }
+
+    /**
+     * Space pressed. Applies a confident fix to the word just typed, together with the space.
+     * Returns true when it already inserted the space.
+     */
+    fun onSpace(): Boolean {
+        lastAuto = null
+        lastTypingAt = System.currentTimeMillis()
+        dismissLens()
+        val e = engine.value ?: return false
+        if (!editor.autocorrectEnabled) return false
+        val snap = editor.snapshot(before = 64, after = 0) ?: return false
+        if (snap.hasSelection) return false
+        val span = e.words(snap.beforeCursor).lastOrNull()?.takeIf { it.end == snap.cursor } ?: return false
+        val fix = e.confidentFix(span.word, e.isSentenceStart(snap.text, span.start))
+        if (fix == null) {
+            if (e.isSuspect(span.word, sentenceStart = true)) e.user.typed(span.word)
+            return false
+        }
+        editor.apply(snap, listOf(TextEdit(span.start, span.end, "$fix ")))
+        lastAuto = AutoFix(span.word, fix)
+        return true
+    }
+
+    /** Backspace right after an autocorrect puts the typed word back, and remembers that. */
+    fun onBackspace(): Boolean {
+        val auto = lastAuto ?: return false
+        lastAuto = null
+        val snap = editor.snapshot(before = 64, after = 0) ?: return false
+        val tail = auto.fixed + " "
+        if (snap.hasSelection || !snap.beforeCursor.endsWith(tail)) return false
+        editor.apply(snap, listOf(TextEdit(snap.cursor - tail.length, snap.cursor, auto.typed)))
+        engine.value?.user?.reject(auto.typed, auto.fixed)
+        return true
+    }
+
+    /** Cursor or selection moved (typing, a spacebar drag, or a tap in the app). Debounced by the caller's restarts. */
+    suspend fun onCursorMoved() {
+        delay(140)
+        val e = engine.value ?: return
+        if (!editor.spellingEnabled || ladder != null) return
+        val snap = editor.snapshot() ?: return
+        typoCount = withContext(Dispatchers.Default) { e.scan(snap.beforeCursor).size }
+        if (review != null) return
+        if (System.currentTimeMillis() - lastTypingAt < 450) return
+        val fixes = wordAt(e, snap)?.let { (span, sentenceStart) ->
+            if (e.isSuspect(span.word, sentenceStart)) withContext(Dispatchers.Default) { e.fixes(span.word).map { it.word } } else emptyList()
+        }
+        updateLens(e, snap, fixes)
+    }
+
+    /** Word the cursor rests in, if it is mid-text (cursor after the last word = still typing). */
+    private fun wordAt(e: TextEngine, snap: EditorSnapshot): Pair<WordSpan, Boolean>? {
+        if (snap.hasSelection) return null
+        val c = snap.cursor
+        val span = e.words(snap.text).firstOrNull { it.start <= c && c <= it.end } ?: return null
+        if (snap.text.substring(c).isBlank()) return null
+        return span to e.isSentenceStart(snap.text, span.start)
+    }
+
+    /** Sets [lens] / [phrase] for [snap]; [fixes] are the precomputed fixes of the word at the cursor. */
+    private fun updateLens(e: TextEngine, snap: EditorSnapshot, fixes: List<String>?) {
+        if (snap.hasSelection) {
+            if (snap.selected.isBlank() || snap.selected.length > 300) return dismissLens()
+            if (phrase?.snapshot?.selected == snap.selected) return
+            lens = null
+            val context = snap.text.trim()
+            val cached = aiVariants.cached(snap.selected, context)
+            phrase = PhraseLens(snap, cached.orEmpty(), aiLoading = cached == null && aiEnabled)
+            if (cached == null && aiEnabled) fetchAi(snap.selected, context, isPhrase = true)
+            return
+        }
+        phrase = null
+        val span = wordAt(e, snap)?.first ?: return dismissLens()
+        if (lens?.span == span && lens?.snapshot?.base == snap.base) return
+        val context = sentenceAround(snap.text, span)
+        val cached = aiVariants.cached(span.word, context)
+        if (fixes.isNullOrEmpty() && cached == null && !aiEnabled) return dismissLens()
+        lens = WordLens(snap, span, fixes.orEmpty(), cached.orEmpty(), aiLoading = cached == null && aiEnabled)
+        if (cached == null && aiEnabled) fetchAi(span.word, context, isPhrase = false)
+    }
+
+    /** The swipe can start before the debounced refresh ran: build the lens now. */
+    private fun ensureLens(e: TextEngine) {
+        if (lens != null || phrase != null) return
+        val snap = editor.snapshot() ?: return
+        val fixes = wordAt(e, snap)?.let { (span, ss) -> if (e.isSuspect(span.word, ss)) e.fixes(span.word).map { it.word } else emptyList() }
+        updateLens(e, snap, fixes)
+    }
+
+    private fun fetchAi(target: String, context: String, isPhrase: Boolean) {
+        aiJob?.cancel()
+        aiJob = scope.launch {
+            delay(250)
+            val result = aiVariants.variants(target, context, isPhrase)
+            if (isPhrase) {
+                phrase?.takeIf { it.text == target }?.let { phrase = it.copy(ai = result, aiLoading = false) }
+            } else {
+                lens?.takeIf { it.span.word == target }?.let { lens = it.copy(ai = result, aiLoading = false) }
+            }
+        }
+    }
+
+    fun dismissLens() {
+        aiJob?.cancel()
+        lens = null
+        phrase = null
+    }
+
+    fun pickLensVariant(variant: String) {
+        val l = lens ?: return
+        replaceWord(l, variant)
+    }
+
+    private fun replaceWord(l: WordLens, variant: String) {
+        editor.apply(l.snapshot, listOf(TextEdit(l.span.start, l.span.end, variant)), cursorTo = l.span.start + variant.length)
+        if (variant in l.fixes) engine.value?.user?.accept(l.span.word, variant)
+        lastTypingAt = System.currentTimeMillis()
+        dismissLens()
+    }
+
+    fun pickPhrase(variant: String) {
+        val p = phrase ?: return
+        val s = p.snapshot
+        editor.apply(s, listOf(TextEdit(s.selStart, s.selEnd, variant)), cursorTo = s.selStart + variant.length)
+        lastTypingAt = System.currentTimeMillis()
+        dismissLens()
+    }
+
+    // ---- Ladder (spacebar swipe up) ----
+
+    /** Finger went up from the spacebar. Returns the number of rungs (0 = nothing to offer). */
+    fun beginLadder(anchor: Offset): Int {
+        val e = engine.value ?: return 0
+        if (!editor.spellingEnabled) return 0
+        ensureLens(e)
+        val p = phrase
+        val l = lens
+        val state = when {
+            p != null -> {
+                val rungs = p.ai.map { Rung(it) }.toMutableList()
+                if (p.aiLoading) rungs += Rung("Thinking…", pending = true)
+                rungs += Rung("✦ Open in AI", ai = true)
+                LadderState(LadderKind.PHRASE, rungs.take(MAX_RUNGS), 0, anchor, "Rephrase", null)
+            }
+            l != null -> {
+                val rungs = l.variants.map { Rung(it) }.toMutableList()
+                if (l.aiLoading) rungs += Rung("Thinking…", pending = true)
+                if (rungs.isEmpty()) return 0
+                LadderState(LadderKind.VARIANT, rungs.take(MAX_RUNGS), 0, anchor, "Replace “${l.span.word}”", null)
+            }
+            else -> {
+                val snap = editor.snapshot(before = 600, after = 0) ?: return 0
+                val typos = e.scan(snap.beforeCursor).asReversed()
+                if (typos.isEmpty()) return 0
+                ladderSnapshot = snap
+                ladderTypos = typos
+                val rungs = typos.take(MAX_RUNGS - 1).mapIndexed { i, t -> Rung(if (i == 0) t.fix else "+ ${t.fix}") } +
+                    Rung(if (typos.size > MAX_RUNGS - 1) "Review all ${typos.size}…" else "Review…", review = true)
+                LadderState(LadderKind.FIX, rungs, 0, anchor, "Fix typos", null)
+            }
+        }
+        ladder = state
+        return state.rungs.size
+    }
+
+    fun stepLadder(step: Int) {
+        val l = ladder ?: return
+        if (l.step == step) return
+        ladder = l.copy(step = step, preview = preview(l, step))
+    }
+
+    private fun preview(l: LadderState, step: Int): AnnotatedString? {
+        if (step == 0) return null
+        val rung = l.rungs[step - 1]
+        return when (l.kind) {
+            LadderKind.FIX -> if (rung.review) null else changes(ladderTypos.take(step).asReversed().map { it.span.word to it.fix })
+            LadderKind.VARIANT -> lens?.let { changes(listOf(it.span.word to rung.label)) }
+            LadderKind.PHRASE -> if (rung.ai || rung.pending) null else changes(listOf((phrase?.text ?: "") to rung.label))
+        }
+    }
+
+    /** Released. [onOpenAi] is called for the "Open in AI" rung. */
+    fun endLadder(apply: Boolean, onOpenAi: () -> Unit) {
+        val l = ladder ?: return
+        ladder = null
+        if (!apply || l.step == 0) return
+        val rung = l.rungs[l.step - 1]
+        if (rung.pending) return
+        when (l.kind) {
+            LadderKind.FIX -> {
+                val snap = ladderSnapshot ?: return
+                if (rung.review) return openReview()
+                val chosen = ladderTypos.take(l.step)
+                editor.apply(snap, chosen.map { TextEdit(it.span.start, it.span.end, it.fix) })
+                chosen.forEach { engine.value?.user?.accept(it.span.word, it.fix) }
+                typoCount = (typoCount - chosen.size).coerceAtLeast(0)
+            }
+            LadderKind.VARIANT -> lens?.let { replaceWord(it, rung.label) }
+            LadderKind.PHRASE -> if (rung.ai) onOpenAi() else pickPhrase(rung.label)
+        }
+    }
+
+    // ---- Review panel ----
+
+    fun openReview() {
+        val e = engine.value ?: return
+        val snap = editor.snapshot(before = 600, after = 0) ?: return
+        val typos = e.scan(snap.beforeCursor)
+        if (typos.isEmpty()) return
+        dismissLens()
+        // Show from a little before the first typo, starting on a word boundary.
+        var from = (typos.first().span.start - 60).coerceAtLeast(0)
+        if (from > 0) from = snap.text.indexOf(' ', from).let { if (it in 0 until typos.first().span.start) it + 1 else typos.first().span.start }
+        review = ReviewState(snap, from, typos.map { ReviewItem(it, on = true) })
+    }
+
+    fun toggleReview(index: Int) {
+        val r = review ?: return
+        review = r.copy(items = r.items.mapIndexed { i, it -> if (i == index) it.copy(on = !it.on) else it })
+    }
+
+    fun applyReview() {
+        val r = review ?: return
+        review = null
+        val user = engine.value?.user
+        val on = r.items.filter { it.on }
+        editor.apply(r.snapshot, on.map { TextEdit(it.typo.span.start, it.typo.span.end, it.typo.fix) })
+        on.forEach { user?.accept(it.typo.span.word, it.typo.fix) }
+        // Unticked = "this word is right": never flag it again.
+        r.items.filterNot { it.on }.forEach { user?.reject(it.typo.span.word, it.typo.fix) }
+        typoCount = 0
+    }
+
+    fun closeReview() { review = null }
+
+    fun reset() {
+        dismissLens()
+        ladder = null
+        review = null
+        lastAuto = null
+    }
+
+    private fun sentenceAround(text: String, span: WordSpan): String {
+        val start = text.lastIndexOfAny(charArrayOf('.', '!', '?', '\n'), span.start - 1).let { if (it < 0) 0 else it + 1 }
+        val end = text.indexOfAny(charArrayOf('.', '!', '?', '\n'), span.end).let { if (it < 0) text.length else it + 1 }
+        return text.substring(start, end).trim()
+    }
+}
+
+private val Strike = SpanStyle(color = GlassColors.Rose.copy(alpha = 0.7f), textDecoration = TextDecoration.LineThrough, fontSize = 12.sp)
+
+private fun changes(pairs: List<Pair<String, String>>): AnnotatedString = buildAnnotatedString {
+    pairs.forEachIndexed { i, (old, new) ->
+        if (i > 0) append("   ")
+        if (old.isNotEmpty() && old.length <= 24) {
+            withStyle(Strike) { append(old) }
+            append(" ")
+        }
+        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = Color.Unspecified)) { append(new) }
+    }
+}
+
+// ---------------------------------------------------------------- UI
+
+/** Header while dragging the ladder: what it does + live preview of the change. */
+@Composable
+internal fun LadderHeader(ladder: LadderState) {
+    val accent = LocalGlassTint.current.color
+    Row(
+        modifier = Modifier.fillMaxWidth().height(ToolbarHeight).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = if (ladder.step == 0) "${ladder.title.uppercase()} · DRAG UP" else "${ladder.step}/${ladder.rungs.size}",
+            color = GlassColors.TextSubtle,
+            fontSize = 11.sp,
+            letterSpacing = 1.sp,
+            fontWeight = FontWeight.Medium,
+        )
+        Spacer(Modifier.width(12.dp))
+        ladder.preview?.let {
+            Text(it, color = accent, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.StartEllipsis, modifier = Modifier.weight(1f))
+        } ?: if (ladder.step > 0) {
+            Text(ladder.rungs[ladder.step - 1].label, color = accent, fontSize = 14.sp, maxLines = 1)
+        } else Unit
+    }
+}
+
+/** Header when the cursor rests in a word: the word, its fixes, AI alternatives, ✕. */
+@Composable
+internal fun LensBar(lens: WordLens, onPick: (String) -> Unit, onClose: () -> Unit) {
+    ChipBar(onClose) {
+        Chip(lens.span.word, ChipKind.CURRENT) {}
+        lens.fixes.filter { it != lens.span.word }.forEach { Chip(it, ChipKind.FIX) { onPick(it) } }
+        lens.ai.filter { it !in lens.fixes }.forEach { Chip(it, ChipKind.NORMAL) { onPick(it) } }
+        if (lens.aiLoading) Chip("✦ …", ChipKind.LOADING) {}
+    }
+}
+
+/** Header while a fragment is selected: AI rephrasings to tap. */
+@Composable
+internal fun PhraseBar(phrase: PhraseLens, onPick: (String) -> Unit, onAi: () -> Unit, onClose: () -> Unit) {
+    ChipBar(onClose) {
+        phrase.ai.forEach { Chip(it, ChipKind.NORMAL) { onPick(it) } }
+        if (phrase.aiLoading) Chip("✦ rephrasing…", ChipKind.LOADING) {}
+        Chip("✦ AI", ChipKind.FIX, onAi)
+    }
+}
+
+private enum class ChipKind { CURRENT, FIX, NORMAL, LOADING }
+
+@Composable
+private fun ChipBar(onClose: () -> Unit, chips: @Composable () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().height(ToolbarHeight).padding(horizontal = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) { chips() }
+        Spacer(Modifier.width(6.dp))
+        BarCloseButton(onClose, "Close")
+    }
+}
+
+@Composable
+private fun Chip(text: String, kind: ChipKind, onClick: () -> Unit) {
+    val accent = LocalGlassTint.current.color
+    val shape = GlassShapes.Pill
+    val base = Modifier.height(34.dp).clip(shape)
+    val styled = when (kind) {
+        ChipKind.CURRENT -> base.border(1.dp, GlassColors.TextSubtle.copy(alpha = 0.3f), shape)
+        ChipKind.FIX -> base.background(accent.copy(alpha = 0.16f))
+        ChipKind.NORMAL -> base.background(PanelFill)
+        ChipKind.LOADING -> base.background(PanelFill).alpha(0.6f)
+    }
+    Box(
+        modifier = styled.clickable(enabled = kind == ChipKind.FIX || kind == ChipKind.NORMAL, onClick = onClick).padding(horizontal = 13.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            color = when (kind) {
+                ChipKind.CURRENT -> GlassColors.TextMuted
+                ChipKind.FIX -> accent
+                ChipKind.NORMAL -> GlassColors.TextPrimary.copy(alpha = 0.9f)
+                ChipKind.LOADING -> GlassColors.TextSubtle
+            },
+            fontSize = 14.sp,
+            fontWeight = if (kind == ChipKind.FIX) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * Rungs rising from the finger, beside it (on the side with more room) so the finger never
+ * hides the active one. Rung k sits exactly where the finger must be to select it.
+ */
+@Composable
+internal fun LadderOverlay(ladder: LadderState, hostOrigin: Offset, modifier: Modifier) {
+    val accent = LocalGlassTint.current.color
+    Layout(
+        modifier = modifier,
+        content = {
+            ladder.rungs.forEachIndexed { i, rung ->
+                val k = i + 1
+                val active = k == ladder.step
+                val passed = ladder.kind == LadderKind.FIX && k < ladder.step && !rung.review
+                val scale by animateFloatAsState(if (active) 1f else 0.96f, label = "rung")
+                Box(
+                    modifier = Modifier
+                        .height(RungPitch - 4.dp)
+                        .clip(GlassShapes.Pill)
+                        .background(
+                            when {
+                                active -> accent
+                                passed -> accent.copy(alpha = 0.22f)
+                                else -> Color(0xF21B2234)
+                            },
+                        )
+                        .border(1.dp, if (active) accent else Color(0x1FFFFFFF), GlassShapes.Pill)
+                        .padding(horizontal = 12.dp)
+                        .alpha(if (rung.pending) 0.6f else scale),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = rung.label,
+                        color = when {
+                            active -> Color(0xFF0B0E16)
+                            passed -> Color.White
+                            else -> GlassColors.TextMuted
+                        },
+                        fontSize = 13.sp,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        },
+    ) { measurables, constraints ->
+        val maxRungWidth = (constraints.maxWidth * 0.62f).toInt()
+        val placeables = measurables.map { it.measure(Constraints(maxWidth = maxRungWidth)) }
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            val pitch = RungPitch.roundToPx()
+            val gap = 26.dp.roundToPx()
+            val x0 = ladder.anchor.x - hostOrigin.x
+            val bottom = ladder.anchor.y - hostOrigin.y - RungDeadZone.roundToPx()
+            val leftSide = x0 > constraints.maxWidth / 2
+            placeables.forEachIndexed { i, p ->
+                val y = (bottom - pitch * (i + 1) + 4.dp.roundToPx()).toInt()
+                val x = if (leftSide) (x0 - gap - p.width).toInt() else (x0 + gap).toInt()
+                p.place(x.coerceIn(0, (constraints.maxWidth - p.width).coerceAtLeast(0)), y)
+            }
+        }
+    }
+}
+
+/** Every typo before the cursor, in its sentence. Tap a pill to keep the original. */
+@Composable
+internal fun ReviewPanel(
+    review: ReviewState,
+    modifier: Modifier,
+    onToggle: (Int) -> Unit,
+    onApply: () -> Unit,
+    onDiscard: () -> Unit,
+    onAi: () -> Unit,
+) {
+    val accent = LocalGlassTint.current.color
+    val on = review.items.count { it.on }
+    Column(modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Review · ", color = GlassColors.TextMuted, fontSize = 12.sp)
+            Text("${review.items.size} fixes", color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.weight(1f))
+            Text("tap to keep yours · learned", color = GlassColors.TextSubtle, fontSize = 11.sp)
+        }
+        FlowRow(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .clip(GlassShapes.Key)
+                .background(PanelFill)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            val text = review.snapshot.beforeCursor
+            var pos = review.from
+            if (pos > 0) PlainWords("…")
+            review.items.forEachIndexed { i, item ->
+                val span = item.typo.span
+                if (span.start < pos) return@forEachIndexed
+                PlainWords(text.substring(pos, span.start))
+                ReviewPill(item, accent) { onToggle(i) }
+                pos = span.end
+            }
+            PlainWords(text.substring(pos.coerceAtMost(text.length)))
+        }
+        Row(Modifier.fillMaxWidth().height(40.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            PanelButton("Discard", Modifier.weight(1f), GlassColors.TextPrimary, PanelFill, onDiscard)
+            PanelButton("Apply $on", Modifier.weight(2f), accent, accent.copy(alpha = 0.18f), onApply)
+            PanelButton("✦ AI", Modifier.weight(1f), accent, PanelFill, onAi)
+        }
+    }
+}
+
+@Composable
+private fun PlainWords(chunk: String) {
+    // One Text per word so FlowRow can wrap between them.
+    chunk.split(' ').filter { it.isNotEmpty() }.forEach {
+        Text(it, color = GlassColors.TextPrimary.copy(alpha = 0.85f), fontSize = 15.sp, modifier = Modifier.padding(vertical = 3.dp))
+    }
+}
+
+@Composable
+private fun ReviewPill(item: ReviewItem, accent: Color, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .clip(GlassShapes.Pill)
+            .background(if (item.on) accent.copy(alpha = 0.15f) else PanelFill)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        if (item.on) {
+            Text(item.typo.span.word, style = androidx.compose.ui.text.TextStyle(fontSize = 11.sp, color = GlassColors.Rose.copy(alpha = 0.7f), textDecoration = TextDecoration.LineThrough))
+            Text(item.typo.fix, color = accent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        } else {
+            Text(item.typo.span.word, color = GlassColors.TextPrimary, fontSize = 15.sp)
+            Text("kept", color = GlassColors.TextSubtle, fontSize = 10.sp)
+        }
+    }
+}
+
+@Composable
+private fun PanelButton(label: String, modifier: Modifier, color: Color, fill: Color, onClick: () -> Unit) {
+    Box(
+        modifier = modifier.fillMaxWidth().height(40.dp).clip(GlassShapes.Pill).background(fill).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = color, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+    }
+}

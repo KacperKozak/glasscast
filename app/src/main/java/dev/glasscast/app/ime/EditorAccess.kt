@@ -1,0 +1,103 @@
+package dev.glasscast.app.ime
+
+import android.text.InputType
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.ExtractedTextRequest
+import android.view.inputmethod.InputConnection
+
+/**
+ * A window of the editor's text around the cursor. Offsets are relative to [text];
+ * [base] is the absolute editor offset of text[0].
+ */
+internal data class EditorSnapshot(val text: String, val base: Int, val selStart: Int, val selEnd: Int) {
+    val cursor: Int get() = selEnd
+    val hasSelection: Boolean get() = selStart != selEnd
+    val beforeCursor: String get() = text.substring(0, selStart)
+    val selected: String get() = text.substring(selStart, selEnd)
+}
+
+/** Replace text[start, end) of a snapshot with [text]. */
+internal data class TextEdit(val start: Int, val end: Int, val text: String)
+
+/** What the keyboard UI may do to the focused editor beyond plain typing. */
+internal interface EditorAccess {
+    /** Spelling help makes sense here (not a password, URL, email, or number field). */
+    val spellingEnabled: Boolean
+    /** The app did not ask for "no suggestions", so silent fixes on space are OK. */
+    val autocorrectEnabled: Boolean
+    fun snapshot(before: Int = 600, after: Int = 200): EditorSnapshot?
+    /**
+     * Applies [edits] in one batch. The cursor ends at [cursorTo] (snapshot-relative) or
+     * where it was, shifted by the edits before it.
+     */
+    fun apply(snapshot: EditorSnapshot, edits: List<TextEdit>, cursorTo: Int? = null): Boolean
+}
+
+internal class InputConnectionEditor(
+    private val connection: () -> InputConnection?,
+    private val editorInfo: () -> EditorInfo?,
+) : EditorAccess {
+
+    override val spellingEnabled: Boolean
+        get() {
+            val type = editorInfo()?.inputType ?: return false
+            if (type and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT) return false
+            return when (type and InputType.TYPE_MASK_VARIATION) {
+                InputType.TYPE_TEXT_VARIATION_PASSWORD,
+                InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+                InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
+                InputType.TYPE_TEXT_VARIATION_URI,
+                InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+                InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS,
+                -> false
+                else -> true
+            }
+        }
+
+    override val autocorrectEnabled: Boolean
+        get() = spellingEnabled &&
+            (editorInfo()?.inputType ?: 0) and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS == 0
+
+    override fun snapshot(before: Int, after: Int): EditorSnapshot? {
+        val ic = connection() ?: return null
+        // Extracted text gives absolute offsets in one call; fall back to around-cursor reads.
+        val extracted = runCatching { ic.getExtractedText(ExtractedTextRequest(), 0) }.getOrNull()
+        val full = extracted?.text?.toString()
+        if (full != null && extracted.selectionStart >= 0 && extracted.selectionEnd >= 0) {
+            val s = minOf(extracted.selectionStart, extracted.selectionEnd).coerceIn(0, full.length)
+            val e = maxOf(extracted.selectionStart, extracted.selectionEnd).coerceIn(0, full.length)
+            val from = (s - before).coerceAtLeast(0)
+            val to = (e + after).coerceAtMost(full.length)
+            return EditorSnapshot(full.substring(from, to), extracted.startOffset + from, s - from, e - from)
+        }
+        val b = ic.getTextBeforeCursor(before, 0)?.toString() ?: return null
+        val sel = ic.getSelectedText(0)?.toString().orEmpty()
+        val a = ic.getTextAfterCursor(after, 0)?.toString().orEmpty()
+        val absStart = absoluteSelectionStart?.invoke() ?: return null
+        return EditorSnapshot(b + sel + a, absStart - b.length, b.length, b.length + sel.length)
+    }
+
+    /** Tracked selection start (from onUpdateSelection), only used by the fallback path. */
+    var absoluteSelectionStart: (() -> Int)? = null
+
+    override fun apply(snapshot: EditorSnapshot, edits: List<TextEdit>, cursorTo: Int?): Boolean {
+        val ic = connection() ?: return false
+        if (edits.isEmpty()) return true
+        val sorted = edits.sortedByDescending { it.start }
+        var cursor = snapshot.cursor
+        for (e in edits) if (e.end <= snapshot.cursor) cursor += e.text.length - (e.end - e.start)
+        val target = snapshot.base + (cursorTo ?: cursor)
+        ic.beginBatchEdit()
+        try {
+            ic.finishComposingText()
+            for (e in sorted) {
+                ic.setSelection(snapshot.base + e.start, snapshot.base + e.end)
+                ic.commitText(e.text, 1)
+            }
+            ic.setSelection(target, target)
+        } finally {
+            ic.endBatchEdit()
+        }
+        return true
+    }
+}

@@ -47,6 +47,8 @@ import dev.glasscast.app.core.SnippetStore
 import dev.glasscast.app.core.ai.AiAction
 import dev.glasscast.app.core.ai.AiActionStore
 import dev.glasscast.app.core.ai.AiProvider
+import dev.glasscast.app.core.ai.AiVariants
+import dev.glasscast.app.core.text.TextEngineHost
 import dev.glasscast.app.core.ai.WordDiff
 import dev.glasscast.app.ui.theme.GlassColors
 import dev.glasscast.app.ui.theme.LocalGlassTint
@@ -61,7 +63,9 @@ private val QWERTY_ROWS = listOf(
 /** Solid backdrop (keys have no fill, so nothing behind may show through) with a faint hairline on top. */
 private val KeyboardBackdrop = Brush.verticalGradient(listOf(GlassColors.KeyboardBgTop.copy(alpha = 1f), GlassColors.KeyboardBg.copy(alpha = 1f)))
 
-private enum class HeaderMode { TABS, CAST, REPROMPT, EDIT }
+private enum class HeaderMode { TABS, CAST, REPROMPT, EDIT, LADDER, PHRASE, LENS }
+
+private const val REVIEW_BODY = "review"
 
 @Composable
 internal fun KeyboardScreen(
@@ -70,6 +74,11 @@ internal fun KeyboardScreen(
     snippetStore: SnippetStore,
     aiActionStore: AiActionStore,
     aiProvider: AiProvider,
+    aiVariants: AiVariants,
+    textEngine: TextEngineHost,
+    aiConfigured: Boolean,
+    editor: EditorAccess,
+    cursorRevision: Int,
     readRewriteTarget: () -> RewriteTarget?,
     onCommitText: (String) -> Unit,
     onBackspace: () -> Unit,
@@ -99,6 +108,11 @@ internal fun KeyboardScreen(
     var spaceStatusLabel by remember { mutableStateOf<String?>(null) }
     // Snippet / AI action being created or edited; the keys type into it via the header edit bar.
     var editDraft by remember { mutableStateOf<EditDraft?>(null) }
+    // Spelling: autocorrect on space, word / phrase lens, swipe-up ladder, review panel.
+    val lens = remember { SpaceLensController(textEngine.engine, aiVariants, scope) }
+    lens.editor = editor
+    lens.aiEnabled = aiConfigured
+    LaunchedEffect(cursorRevision) { lens.onCursorMoved() }
 
     val castResults = remember(castQuery, apps, clips, snippets, panelMode) {
         if (panelMode == ImePanelMode.CAST) {
@@ -130,7 +144,10 @@ internal fun KeyboardScreen(
             panelMode == ImePanelMode.AI && diff != null && diff.repromptMode -> {
                 aiDiffSession = diff.copy(repromptInput = diff.repromptInput + char)
             }
-            else -> onCommitText(char)
+            else -> {
+                if (char != " " || !lens.onSpace()) onCommitText(char)
+                if (char != " ") lens.onTyped()
+            }
         }
         if (shifted) shifted = false
     }
@@ -149,7 +166,10 @@ internal fun KeyboardScreen(
                     aiDiffSession = diff.copy(repromptInput = diff.repromptInput.dropLast(1))
                 }
             }
-            else -> onBackspace()
+            else -> if (!lens.onBackspace()) {
+                onBackspace()
+                lens.onTyped()
+            }
         }
     }
 
@@ -235,7 +255,14 @@ internal fun KeyboardScreen(
     }
 
     fun selectTab(mode: ImePanelMode) {
+        // Type again while typos are flagged: open the review.
+        if (mode == ImePanelMode.NONE && panelMode == ImePanelMode.NONE && lens.typoCount > 0 && lens.review == null) {
+            lens.openReview()
+            return
+        }
         if (mode == panelMode) return
+        lens.closeReview()
+        lens.dismissLens()
         if (panelMode == ImePanelMode.CAST) castQuery = ""
         if (panelMode == ImePanelMode.AI) {
             aiDiffSession = null
@@ -294,6 +321,10 @@ internal fun KeyboardScreen(
     fun closeTopLayer(): Boolean {
         val diff = aiDiffSession
         return when {
+            lens.review != null -> {
+                lens.closeReview()
+                true
+            }
             editDraft != null -> {
                 editDraft = null
                 true
@@ -313,11 +344,12 @@ internal fun KeyboardScreen(
     // Each time the keyboard opens for a field it starts on Type, never a leftover Cast / panel.
     LaunchedEffect(inputSession) {
         closePanel()
+        lens.reset()
         shifted = false
     }
 
     // Only claim Back while something is open, so Back still hides the keyboard otherwise.
-    val hasOpenLayer = panelMode != ImePanelMode.NONE
+    val hasOpenLayer = panelMode != ImePanelMode.NONE || lens.review != null
     DisposableEffect(hasOpenLayer) {
         setBackHandler(if (hasOpenLayer) ({ closeTopLayer() }) else null)
         onDispose { setBackHandler(null) }
@@ -330,6 +362,14 @@ internal fun KeyboardScreen(
             panelMode == ImePanelMode.AI && aiDiffSession?.repromptMode == true -> runReprompt()
             else -> onEnter()
         }
+    }
+
+    /** The review's ✦ AI: hand the text to the AI tab's fix action (the first one, else "fix"-named). */
+    fun reviewWithAi() {
+        lens.closeReview()
+        val action = aiActions.firstOrNull { it.label.contains("fix", ignoreCase = true) } ?: aiActions.firstOrNull()
+        selectTab(ImePanelMode.AI)
+        action?.let(::runAiTransform)
     }
 
     var hostOrigin by remember { mutableStateOf(Offset.Zero) }
@@ -355,6 +395,9 @@ internal fun KeyboardScreen(
             editing -> HeaderMode.EDIT
             panelMode == ImePanelMode.CAST -> HeaderMode.CAST
             reprompting -> HeaderMode.REPROMPT
+            lens.ladder != null -> HeaderMode.LADDER
+            panelMode == ImePanelMode.NONE && lens.review == null && lens.phrase != null -> HeaderMode.PHRASE
+            panelMode == ImePanelMode.NONE && lens.review == null && lens.lens != null -> HeaderMode.LENS
             else -> HeaderMode.TABS
         }
         AnimatedContent(
@@ -384,7 +427,18 @@ internal fun KeyboardScreen(
                     onSend = ::runReprompt,
                     onClose = { closeTopLayer() },
                 )
-                HeaderMode.TABS -> KeyboardTabs(current = panelMode, onSelect = ::selectTab)
+                HeaderMode.LADDER -> lens.ladder?.let { LadderHeader(it) } ?: Spacer(Modifier.height(ToolbarHeight))
+                HeaderMode.PHRASE -> lens.phrase?.let {
+                    PhraseBar(it, onPick = lens::pickPhrase, onAi = { selectTab(ImePanelMode.AI) }, onClose = lens::dismissLens)
+                } ?: Spacer(Modifier.height(ToolbarHeight))
+                HeaderMode.LENS -> lens.lens?.let {
+                    LensBar(it, onPick = lens::pickLensVariant, onClose = lens::dismissLens)
+                } ?: Spacer(Modifier.height(ToolbarHeight))
+                HeaderMode.TABS -> KeyboardTabs(
+                    current = panelMode,
+                    onSelect = ::selectTab,
+                    typoBadge = if (panelMode == ImePanelMode.NONE && editDraft == null) lens.typoCount else 0,
+                )
             }
         }
         Spacer(Modifier.height(6.dp))
@@ -394,14 +448,30 @@ internal fun KeyboardScreen(
         val fullPanel = !editing && panelMode == ImePanelMode.CLIPBOARD ||
             !editing && panelMode == ImePanelMode.SNIPPETS ||
             !editing && (panelMode == ImePanelMode.AI && !reprompting)
+        val review = lens.review
         AnimatedContent(
-            targetState = if (fullPanel) panelMode else ImePanelMode.NONE,
+            targetState = when {
+                fullPanel -> panelMode
+                review != null && !editing && panelMode == ImePanelMode.NONE -> REVIEW_BODY
+                else -> ImePanelMode.NONE
+            },
             transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(110)) },
             label = "Keyboard body",
         ) { body ->
         Column(Modifier.fillMaxWidth()) {
-        if (body != ImePanelMode.NONE) {
-            when (body) {
+        if (body == REVIEW_BODY) {
+            lens.review?.let {
+                ReviewPanel(
+                    review = it,
+                    modifier = panelArea,
+                    onToggle = lens::toggleReview,
+                    onApply = lens::applyReview,
+                    onDiscard = lens::closeReview,
+                    onAi = ::reviewWithAi,
+                )
+            } ?: Spacer(panelArea)
+        } else if (body != ImePanelMode.NONE) {
+            when (body as ImePanelMode) {
                 ImePanelMode.CLIPBOARD -> ClipboardPanel(clips, panelArea) { clip ->
                     onCommitText(clip.text)
                     closePanel()
@@ -537,6 +607,11 @@ internal fun KeyboardScreen(
                         editDraft != null -> if (editDraft?.step == 0) "NAME" else editDraft!!.bodyLabel.uppercase()
                         panelMode == ImePanelMode.CAST -> "CAST"
                         panelMode == ImePanelMode.AI && aiDiffSession?.repromptMode == true -> "RE-PROMPT"
+                        lens.ladder != null -> if (lens.ladder?.step == 0) "↓ CANCEL" else "RELEASE · ↓ CANCEL"
+                        panelMode != ImePanelMode.NONE -> ""
+                        lens.phrase != null -> "↑ REPHRASE"
+                        lens.lens != null -> "↑ VARIANTS"
+                        lens.typoCount > 0 -> "↑ FIX"
                         else -> ""
                     },
                     enableCursorGestures = !isInternalTypingActive(),
@@ -555,6 +630,10 @@ internal fun KeyboardScreen(
                     onCursorModeActive = { active ->
                         spaceStatusLabel = if (active) "CURSOR" else null
                     },
+                    onUndoTapForSelect = onBackspace,
+                    onLadderStart = { anchor -> if (panelMode == ImePanelMode.NONE) lens.beginLadder(anchor) else 0 },
+                    onLadderStep = lens::stepLadder,
+                    onLadderEnd = { apply -> lens.endLadder(apply) { selectTab(ImePanelMode.AI) } },
                 )
                 val dotSpec = remember { KeyGestureMap.specFor(".", false) }
                 GestureKeyCap(
@@ -572,5 +651,6 @@ internal fun KeyboardScreen(
     }
         // Hold / drag picker floats over the keys, next to the finger.
         keyOverlay?.let { KeyOverlayBubble(it, hostOrigin, Modifier.matchParentSize()) }
+        lens.ladder?.let { LadderOverlay(it, hostOrigin, Modifier.matchParentSize()) }
     }
 }

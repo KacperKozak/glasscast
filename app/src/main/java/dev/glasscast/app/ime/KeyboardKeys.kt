@@ -1,5 +1,9 @@
 package dev.glasscast.app.ime
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import android.os.SystemClock
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -429,37 +433,76 @@ internal fun SpacebarGestureKey(
     onUpdateSelect: (Int) -> Unit,
     onEndGesture: () -> Unit,
     onCursorModeActive: (Boolean) -> Unit,
+    onUndoTapForSelect: () -> Unit = {},
+    onLadderStart: (anchorInRoot: Offset) -> Int = { 0 },
+    onLadderStep: (Int) -> Unit = {},
+    onLadderEnd: (apply: Boolean) -> Unit = {},
 ) {
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     var pressed by remember { mutableStateOf(false) }
+    var keyOrigin by remember { mutableStateOf(Offset.Zero) }
+    var lastTapUp by remember { mutableLongStateOf(-1_000_000L) }
+    val ladderStart by rememberUpdatedState(onLadderStart)
+    val ladderStep by rememberUpdatedState(onLadderStep)
+    val ladderEnd by rememberUpdatedState(onLadderEnd)
+    val undoTap by rememberUpdatedState(onUndoTapForSelect)
 
     val dragThresholdPx = with(density) { 14.dp.toPx() }
     val charStepPx = with(density) { 12.dp.toPx() }
     val wordStepPx = with(density) { 28.dp.toPx() }
+    val deadPx = with(density) { RungDeadZone.toPx() }
+    val pitchPx = with(density) { RungPitch.toPx() }
+    // Leaving a horizontal cursor / select drag for the ladder needs a clearer upward move.
+    val upFromDragPx = with(density) { 30.dp.toPx() }
 
     Box(
         modifier = modifier
+            .onGloballyPositioned { keyOrigin = it.boundsInRoot().topLeft }
             .keyCap(pressed, SpaceIdle)
             .pointerInput(enableCursorGestures) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     pressed = true
+                    // Tap, then tap-and-drag: select words from the cursor (the first tap's space is undone).
+                    val secondTap = enableCursorGestures && down.uptimeMillis - lastTapUp < 300
                     var totalDx = 0f
+                    var totalDy = 0f
                     var cursorMode = false
                     var selectionMode = false
+                    var ladderMode = false
+                    var ladderRefused = false
+                    var ladderRungs = 0
+                    var ladderAnchorY = 0f
+                    var ladderStepNow = 0
                     var cursorAccum = 0f
                     var lastWordSteps = 0
 
                     val holdJob = scope.launch {
                         delay(250)
-                        if (enableCursorGestures && pressed && !cursorMode && abs(totalDx) < dragThresholdPx) {
+                        if (enableCursorGestures && pressed && !cursorMode && !ladderMode && abs(totalDx) < dragThresholdPx) {
+                            if (secondTap) undoTap()
                             if (onBeginSelect()) {
                                 selectionMode = true
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             }
                         }
+                    }
+
+                    fun tryLadder(pos: Offset, anchorShift: Float): Boolean {
+                        if (ladderRefused) return false
+                        val anchor = keyOrigin + Offset(pos.x, pos.y + anchorShift)
+                        val rungs = ladderStart(anchor)
+                        if (rungs <= 0) {
+                            ladderRefused = true
+                            return false
+                        }
+                        holdJob.cancel()
+                        ladderMode = true
+                        ladderRungs = rungs
+                        ladderAnchorY = pos.y + anchorShift
+                        return true
                     }
 
                     while (true) {
@@ -468,11 +511,48 @@ internal fun SpacebarGestureKey(
                         if (!change.pressed) break
                         val dx = change.position.x - change.previousPosition.x
                         totalDx += dx
+                        totalDy += change.position.y - change.previousPosition.y
+
+                        if (enableCursorGestures && !ladderMode) {
+                            val idle = !selectionMode && !cursorMode
+                            if (idle && -totalDy >= deadPx && -totalDy > abs(totalDx)) {
+                                // Flick up from rest: the anchor is the touch-down point.
+                                tryLadder(change.position, down.position.y - change.position.y)
+                            } else if (!idle && -totalDy >= upFromDragPx) {
+                                if (selectionMode) onEndGesture() else onCursorModeActive(false)
+                                if (tryLadder(change.position, deadPx)) {
+                                    selectionMode = false
+                                    cursorMode = false
+                                } else if (cursorMode) {
+                                    onCursorModeActive(true)
+                                }
+                            }
+                        }
+
+                        if (ladderMode) {
+                            val rise = ladderAnchorY - change.position.y
+                            val step = if (rise < deadPx) 0 else (((rise - deadPx) / pitchPx).toInt() + 1).coerceAtMost(ladderRungs)
+                            if (step != ladderStepNow) {
+                                ladderStepNow = step
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                ladderStep(step)
+                            }
+                            continue
+                        }
 
                         if (enableCursorGestures && !selectionMode && !cursorMode && abs(totalDx) >= dragThresholdPx) {
                             holdJob.cancel()
-                            cursorMode = true
-                            onCursorModeActive(true)
+                            if (secondTap) {
+                                undoTap()
+                                if (onBeginSelect()) {
+                                    selectionMode = true
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                }
+                            }
+                            if (!selectionMode) {
+                                cursorMode = true
+                                onCursorModeActive(true)
+                            }
                         }
 
                         if (cursorMode) {
@@ -495,9 +575,16 @@ internal fun SpacebarGestureKey(
                     holdJob.cancel()
                     pressed = false
                     when {
+                        ladderMode -> {
+                            if (ladderStepNow > 0) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            ladderEnd(ladderStepNow > 0)
+                        }
                         selectionMode -> onEndGesture()
                         cursorMode -> onCursorModeActive(false)
-                        else -> onTap()
+                        else -> {
+                            onTap()
+                            lastTapUp = if (secondTap) -1_000_000L else SystemClock.uptimeMillis()
+                        }
                     }
                 }
             },

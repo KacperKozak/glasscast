@@ -76,7 +76,7 @@ class CommandEngineTest {
     @Test
     fun searchCanExcludeAppsAndWebWhileRetainingSnippetsAndClips() {
         val app = LaunchableApp("Polish", "test.app", "Polish", null)
-        val snippet = Snippet(";pl", "Polish Diacritics") { "ąćęłńóśźż" }
+        val snippet = Snippet("pl", ";pl", "Polish Diacritics", "ąćęłńóśźż")
         val clip = ClipItem("Polish text")
 
         val results = CommandEngine.search(
