@@ -42,6 +42,8 @@ internal data class RewriteTarget(
 private data class SelectionSession(
     val fullText: String,
     val anchor: Int,
+    /** Where word steps count from: the cursor, or the moving end of a selection being continued. */
+    val from: Int = anchor,
 )
 
 class GlassCastImeService :
@@ -139,7 +141,12 @@ class GlassCastImeService :
     private fun beginWordSelection(): Boolean {
         val snapshot = readFullTextAndCursor() ?: return false
         val (fullText, range) = snapshot
-        selectionSession = SelectionSession(fullText = fullText, anchor = range.second)
+        // Something is already selected: keep it and carry on from its end (long sentences take a few drags).
+        selectionSession = if (range.first != range.second) {
+            SelectionSession(fullText = fullText, anchor = range.first, from = range.second)
+        } else {
+            SelectionSession(fullText = fullText, anchor = range.second)
+        }
         return true
     }
 
@@ -149,7 +156,7 @@ class GlassCastImeService :
             if (!beginWordSelection()) return
             selectionSession ?: return
         }
-        val focus = WordBoundaryHelper.stepWords(session.fullText, session.anchor, wordSteps)
+        val focus = WordBoundaryHelper.stepWords(session.fullText, session.from, wordSteps)
         ic.setSelection(session.anchor, focus)
     }
 

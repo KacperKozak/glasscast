@@ -19,6 +19,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
+import com.adamglin.phosphoricons.regular.ArrowRight
+import com.adamglin.phosphoricons.Regular
+import com.adamglin.PhosphorIcons
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -225,6 +230,12 @@ internal class SpaceLensController(
      * Returns true when it already inserted the space.
      */
     fun onSpace(): Boolean {
+        val added = punctSpaceAt
+        punctSpaceAt = -1
+        if (added >= 0) {
+            val snap = editor.snapshot(before = 2, after = 0)
+            if (snap != null && !snap.hasSelection && snap.base + snap.cursor == added && snap.beforeCursor.endsWith(' ')) return true
+        }
         lastAuto = null
         suggestions = null
         lastTypingAt = System.currentTimeMillis()
@@ -279,9 +290,14 @@ internal class SpaceLensController(
         if (snap.hasSelection || b.length < 2 || b.last() != ' ' || !b[b.length - 2].isLetterOrDigit()) return false
         lastAuto = null
         suggestions = null
-        editor.apply(snap, listOf(TextEdit(snap.cursor - 1, snap.cursor, mark)))
+        // "word |" + "," -> "word, |": the space moves after the mark, so typing just goes on.
+        editor.apply(snap, listOf(TextEdit(snap.cursor - 1, snap.cursor, "$mark ")))
+        punctSpaceAt = snap.base + snap.cursor + mark.length
         return true
     }
+
+    /** Where a space added after a mark ends: a space typed right there is not doubled. */
+    private var punctSpaceAt = -1
 
     /** Backspace right after an autocorrect puts the typed word back, and remembers that. */
     fun onBackspace(): Boolean {
@@ -1154,7 +1170,7 @@ internal fun PredictionLine(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Text("→", color = GlassColors.TextSubtle, fontSize = 15.sp)
+            Icon(PhosphorIcons.Regular.ArrowRight, contentDescription = "Accept all", tint = GlassColors.TextSubtle, modifier = Modifier.size(16.dp))
         }
         // Other openings: tap one to type its first word (the rest of it then becomes the line).
         alts.forEach { alt ->

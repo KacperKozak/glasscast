@@ -41,6 +41,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
+import com.adamglin.phosphoricons.regular.Keyboard
+import com.adamglin.phosphoricons.regular.Sparkle
+import com.adamglin.phosphoricons.regular.Backspace
+import com.adamglin.phosphoricons.regular.SelectionAll
+import com.adamglin.phosphoricons.Regular
+import com.adamglin.PhosphorIcons
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -188,6 +196,7 @@ internal fun PhrasePanel(
     onDelete: () -> Unit,
     onAi: () -> Unit,
     onKeys: () -> Unit,
+    onSelectAll: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val accent = LocalGlassTint.current.color
@@ -230,15 +239,16 @@ internal fun PhrasePanel(
             }
         }
         Row(Modifier.fillMaxWidth().padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            PanelAction("⌫  Delete", Modifier.weight(1f), onClick = onDelete)
-            PanelAction("✦  AI", Modifier.weight(1f), accent = true, onClick = onAi)
-            PanelAction("⌨  Keys", Modifier.weight(1f), onClick = onKeys)
+            PanelAction(PhosphorIcons.Regular.SelectionAll, "All", Modifier.weight(1f), onClick = onSelectAll)
+            PanelAction(PhosphorIcons.Regular.Backspace, "Delete", Modifier.weight(1f), onClick = onDelete)
+            PanelAction(PhosphorIcons.Regular.Sparkle, "AI", Modifier.weight(1f), accent = true, onClick = onAi)
+            PanelAction(PhosphorIcons.Regular.Keyboard, "Keys", Modifier.weight(1f), onClick = onKeys)
         }
     }
 }
 
 @Composable
-private fun PanelAction(label: String, modifier: Modifier, accent: Boolean = false, onClick: () -> Unit) {
+private fun PanelAction(icon: ImageVector, label: String, modifier: Modifier, accent: Boolean = false, onClick: () -> Unit) {
     val tint = LocalGlassTint.current.color
     Box(
         modifier = modifier
@@ -248,12 +258,18 @@ private fun PanelAction(label: String, modifier: Modifier, accent: Boolean = fal
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            label,
-            color = if (accent) tint else GlassColors.TextPrimary.copy(alpha = 0.86f),
-            fontSize = 14.sp,
-            fontWeight = if (accent) FontWeight.SemiBold else FontWeight.Normal,
-            textAlign = TextAlign.Center,
-        )
+        val color = if (accent) tint else GlassColors.TextPrimary.copy(alpha = 0.86f)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                label,
+                color = color,
+                fontSize = 14.sp,
+                fontWeight = if (accent) FontWeight.SemiBold else FontWeight.Normal,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+            )
+        }
     }
 }

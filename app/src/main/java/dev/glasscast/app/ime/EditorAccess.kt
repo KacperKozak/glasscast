@@ -35,12 +35,19 @@ internal interface EditorAccess {
      */
     /** [selectFrom] (snapshot-relative) keeps a selection from there to the cursor. */
     fun apply(snapshot: EditorSnapshot, edits: List<TextEdit>, cursorTo: Int? = null, selectFrom: Int? = null): Boolean
+
+    /** Selects the whole field. */
+    fun selectAll()
 }
 
 internal class InputConnectionEditor(
     private val connection: () -> InputConnection?,
     private val editorInfo: () -> EditorInfo?,
 ) : EditorAccess {
+
+    override fun selectAll() {
+        connection()?.performContextMenuAction(android.R.id.selectAll)
+    }
 
     override val spellingEnabled: Boolean
         get() {

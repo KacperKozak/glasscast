@@ -68,6 +68,9 @@ private enum class HeaderMode { TABS, CAST, REPROMPT, EDIT, LADDER, ACCEPT, PHRA
 
 private const val REVIEW_BODY = "review"
 
+
+private val SENTENCE_END = setOf(".", "!", "?")
+
 @Composable
 internal fun KeyboardScreen(
     appRepository: AppRepository,
@@ -155,6 +158,11 @@ internal fun KeyboardScreen(
                 }
                 if (!handled) onCommitText(char)
                 if (char != " ") lens.onTyped()
+                // A sentence ended and the space after it is in: the next letter starts capitalised.
+                if (handled && char in SENTENCE_END) {
+                    shifted = true
+                    return
+                }
             }
         }
         if (shifted) shifted = false
@@ -620,6 +628,7 @@ internal fun KeyboardScreen(
                         onDelete = ::handleBackspaceTap,
                         onAi = { selectTab(ImePanelMode.AI) },
                         onKeys = lens::dismissLens,
+                        onSelectAll = editor::selectAll,
                         modifier = Modifier.matchParentSize(),
                     )
                 }

@@ -57,6 +57,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.adamglin.PhosphorIcons
 import com.adamglin.phosphoricons.Regular
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Spacer
+import com.adamglin.phosphoricons.regular.ArrowDown
+import com.adamglin.phosphoricons.regular.ArrowUp
+import com.adamglin.phosphoricons.regular.ArrowLeft
+import com.adamglin.phosphoricons.regular.ArrowRight
 import com.adamglin.phosphoricons.regular.ArrowElbowDownLeft
 import com.adamglin.phosphoricons.regular.Backspace
 import dev.glasscast.app.ui.theme.GlassColors
@@ -435,6 +442,14 @@ internal fun BackspaceSelectKey(
  * - Immediate horizontal swipe -> moves cursor smoothly
  * - Hold 250ms then swipe -> snapped word-by-word selection
  */
+internal fun arrowIcon(c: Char): ImageVector? = when (c) {
+    '→' -> PhosphorIcons.Regular.ArrowRight
+    '←' -> PhosphorIcons.Regular.ArrowLeft
+    '↑' -> PhosphorIcons.Regular.ArrowUp
+    '↓' -> PhosphorIcons.Regular.ArrowDown
+    else -> null
+}
+
 @Composable
 internal fun SpacebarGestureKey(
     label: String,
@@ -624,14 +639,23 @@ internal fun SpacebarGestureKey(
             },
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = label,
-            color = GlassColors.TextSubtle,
-            fontSize = 11.sp,
-            letterSpacing = 1.2.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-        )
+        // A leading arrow glyph ("→ jak to") is drawn as a Phosphor icon.
+        val glyph = label.firstOrNull()?.let(::arrowIcon)?.takeIf { label.getOrNull(1) == ' ' }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (glyph != null) {
+                Icon(glyph, contentDescription = null, tint = GlassColors.TextSubtle, modifier = Modifier.size(13.dp))
+                Spacer(Modifier.width(5.dp))
+            }
+            Text(
+                text = if (glyph != null) label.drop(2) else label,
+                color = GlassColors.TextSubtle,
+                fontSize = 11.sp,
+                letterSpacing = 1.2.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         if (loading) LoadingSweep(Modifier.align(Alignment.BottomCenter))
     }
 }
