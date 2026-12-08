@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import com.adamglin.PhosphorIcons
 import com.adamglin.phosphoricons.Regular
 import com.adamglin.phosphoricons.regular.ArrowFatUp
+import dev.glasscast.app.core.text.Suggestion
 import dev.glasscast.app.core.AppRepository
 import dev.glasscast.app.core.CastResult
 import dev.glasscast.app.core.ClipboardStore
@@ -146,7 +147,12 @@ internal fun KeyboardScreen(
                 aiDiffSession = diff.copy(repromptInput = diff.repromptInput + char)
             }
             else -> {
-                if (char != " " || !lens.onSpace()) onCommitText(char)
+                val handled = when {
+                    char == " " -> lens.onSpace()
+                    isSpaceEatingMark(char) -> lens.onPunctuation(char)
+                    else -> false
+                }
+                if (!handled) onCommitText(char)
                 if (char != " ") lens.onTyped()
             }
         }
@@ -402,8 +408,10 @@ internal fun KeyboardScreen(
             lens.accepting != null -> HeaderMode.ACCEPT
             panelMode == ImePanelMode.NONE && lens.review == null && lens.phrase != null -> HeaderMode.PHRASE
             panelMode == ImePanelMode.NONE && lens.review == null && lens.lens != null -> HeaderMode.LENS
+            // Mid-word the AI line wins over the strip, unless space is about to autocorrect.
+            panelMode == ImePanelMode.NONE && lens.review == null && lens.prediction != null &&
+                lens.suggestions?.slots?.getOrNull(1)?.kind != Suggestion.Kind.AUTO -> HeaderMode.PREDICT
             panelMode == ImePanelMode.NONE && lens.review == null && lens.suggestions != null -> HeaderMode.SUGGEST
-            panelMode == ImePanelMode.NONE && lens.review == null && lens.prediction != null -> HeaderMode.PREDICT
             else -> HeaderMode.TABS
         }
         AnimatedContent(
@@ -447,7 +455,7 @@ internal fun KeyboardScreen(
                     PredictionLine(it.words.take(it.accepted), it.words.drop(it.accepted), onAcceptAll = {})
                 } ?: Spacer(Modifier.height(ToolbarHeight))
                 HeaderMode.PREDICT -> lens.prediction?.let {
-                    PredictionLine(emptyList(), it.words, onAcceptAll = lens::acceptAll)
+                    PredictionLine(emptyList(), it.words, onAcceptAll = lens::acceptAll, alts = it.alts, onPickAlt = lens::pickAlternative)
                 } ?: Spacer(Modifier.height(ToolbarHeight))
                 HeaderMode.TABS -> KeyboardTabs(
                     current = panelMode,
@@ -568,7 +576,7 @@ internal fun KeyboardScreen(
                 ActionKey(
                     modifier = Modifier.weight(1.45f).height(KeyHeight),
                     bgColor = KeyIdle,
-                    onClick = { shifted = !shifted },
+                    onClick = { if (shifted || !lens.cycleCase()) shifted = !shifted },
                 ) {
                     KeyIcon(
                         PhosphorIcons.Regular.ArrowFatUp,
@@ -634,6 +642,7 @@ internal fun KeyboardScreen(
                         else -> ""
                     },
                     enableCursorGestures = !isInternalTypingActive(),
+                    loading = lens.predictLoading,
                     modifier = Modifier.weight(4.25f).height(KeyHeight),
                     onTap = { handleKeyInput(" ") },
                     onMoveCursorBy = { steps ->

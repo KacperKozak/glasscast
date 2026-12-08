@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -42,7 +43,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.glasscast.app.core.ai.AiVariants
 import dev.glasscast.app.core.text.Suggestion
+import dev.glasscast.app.core.text.PredictionBank
 import dev.glasscast.app.core.text.TextEngine
+import dev.glasscast.app.core.text.foldWord
 import dev.glasscast.app.core.text.Typo
 import dev.glasscast.app.core.text.WordSpan
 import dev.glasscast.app.ui.theme.GlassColors
@@ -61,6 +64,21 @@ private const val PREDICT_WINDOW = 300
 /** Spacebar cursor steps (12dp each) per accepted word. */
 private const val ACCEPT_STEP = 3
 private const val AI_BACKOFF_MS = 30_000L
+private const val CASE_AFTER_TYPING_MS = 1200L
+private const val MIN_REQUEST_GAP_MS = 1200L
+private const val SPACE_EATING_MARKS = ",.!?:;"
+
+internal fun isSpaceEatingMark(s: String) = s.length == 1 && s[0] in SPACE_EATING_MARKS
+
+/** lower → Title (each word) → UPPER → lower. */
+internal fun nextCase(s: String): String {
+    val title = s.lowercase().split(" ").joinToString(" ") { w -> w.replaceFirstChar { it.titlecase() } }
+    return when {
+        s == s.lowercase() && title != s -> title
+        s == title && s.uppercase() != s -> s.uppercase()
+        else -> s.lowercase()
+    }
+}
 
 /** Vertical distance per ladder rung, and the dead zone before the first one. */
 internal val RungPitch = 30.dp
@@ -101,7 +119,8 @@ internal data class ReviewItem(val typo: Typo, val on: Boolean)
 
 internal data class ReviewState(val snapshot: EditorSnapshot, val from: Int, val items: List<ReviewItem>)
 
-internal data class Prediction(val textBefore: String, val words: List<String>)
+/** AI guess at the end of the text: [words] to accept by dragging right, [alts] other openings. */
+internal data class Prediction(val textBefore: String, val words: List<String>, val alts: List<List<String>> = emptyList())
 
 internal data class AcceptDrag(
     /** Absolute editor offset where the half-typed word (or the insertion) starts. */
@@ -148,6 +167,13 @@ internal class SpaceLensController(
     var aiError by mutableStateOf<String?>(null); private set
     private var aiBackoffUntil = 0L
     @Volatile private var predictInFlight = false
+
+    /** A prediction request is on its way (the spacebar shows a sweep). */
+    var predictLoading by mutableStateOf(false); private set
+    private var bank: PredictionBank? = null
+    private var lastRequestAt = 0L
+    /** Bumped per input field, so a late AI answer never lands in another one. */
+    private var session = 0
     private var lastTypingAt = 0L
     private var aiJob: Job? = null
     private var ladderTypos: List<Typo> = emptyList()
@@ -186,6 +212,45 @@ internal class SpaceLensController(
         return true
     }
 
+    /**
+     * Shift with the cursor on a word (or a selection): cycles its case lower → Title → UPPER.
+     * Not right after typing it, so Shift still works for the next letter ("McD").
+     */
+    fun cycleCase(): Boolean {
+        val e = engine.value ?: return false
+        if (System.currentTimeMillis() - lastTypingAt < CASE_AFTER_TYPING_MS) return false
+        val snap = editor.snapshot(before = 64, after = 64) ?: return false
+        val (start, end) = if (snap.hasSelection) {
+            snap.selStart to snap.selEnd
+        } else {
+            val span = e.words(snap.text).firstOrNull { it.start <= snap.cursor && snap.cursor <= it.end } ?: return false
+            span.start to span.end
+        }
+        val old = snap.text.substring(start, end)
+        if (old.none { it.isLetter() }) return false
+        val next = nextCase(old)
+        if (next == old) return false
+        dismissLens()
+        suggestions = null
+        if (snap.hasSelection) editor.apply(snap, listOf(TextEdit(start, end, next)), cursorTo = end, selectFrom = start)
+        else editor.apply(snap, listOf(TextEdit(start, end, next)), cursorTo = snap.cursor)
+        return true
+    }
+
+    /**
+     * Punctuation right after "word ": the space goes, so "word ," becomes "word,". Returns true
+     * when it inserted [mark] itself.
+     */
+    fun onPunctuation(mark: String): Boolean {
+        val snap = editor.snapshot(before = 2, after = 0) ?: return false
+        val b = snap.beforeCursor
+        if (snap.hasSelection || b.length < 2 || b.last() != ' ' || !b[b.length - 2].isLetterOrDigit()) return false
+        lastAuto = null
+        suggestions = null
+        editor.apply(snap, listOf(TextEdit(snap.cursor - 1, snap.cursor, mark)))
+        return true
+    }
+
     /** Backspace right after an autocorrect puts the typed word back, and remembers that. */
     fun onBackspace(): Boolean {
         val auto = lastAuto ?: return false
@@ -210,7 +275,7 @@ internal class SpaceLensController(
             typoCount = 0
             return
         }
-        val snap = editor.snapshot() ?: run { typoCount = 0; return }
+        val snap = withContext(Dispatchers.IO) { editor.snapshot() } ?: run { typoCount = 0; return }
         typoCount = withContext(Dispatchers.Default) { e.scan(snap.beforeCursor).size }
         if (review != null) return
         if (System.currentTimeMillis() - lastTypingAt < 450) return
@@ -227,7 +292,7 @@ internal class SpaceLensController(
             suggestions = null
             return
         }
-        val snap = editor.snapshot(before = 48, after = 1)
+        val snap = withContext(Dispatchers.IO) { editor.snapshot(before = 48, after = 1) }
         val before = snap?.beforeCursor
         if (snap == null || snap.hasSelection || before.isNullOrEmpty() || !before.last().isLetter() ||
             snap.text.getOrNull(snap.cursor)?.isLetter() == true
@@ -315,41 +380,85 @@ internal class SpaceLensController(
     /** After a typing pause, asks the AI how the text goes on. Restarted on every cursor change. */
     suspend fun predictNext() {
         if (accepting != null) return
-        if (!aiEnabled || !editor.spellingEnabled) {
+        if (!aiEnabled || !editor.spellingEnabled || editor.incognito) {
             prediction = null
             return
         }
-        val snap = editor.snapshot(before = PREDICT_WINDOW, after = 40)
+        val snap = withContext(Dispatchers.IO) { editor.snapshot(before = PREDICT_WINDOW, after = 40) }
         val before = snap?.beforeCursor
         if (snap == null || snap.hasSelection || snap.text.substring(snap.cursor).isNotBlank() || before.isNullOrBlank()) {
             prediction = null
             return
         }
-        if (prediction?.textBefore == before) return
-        prediction = null
-        aiVariants.cachedNext(before)?.let { prediction = validPrediction(before, it); return }
-        delay(450)
+        // What we already have keeps up with typing locally.
+        val fits = bank?.resolve(before).orEmpty()
+        prediction = toPrediction(before, fits)
+        val anchor = PredictionBank.anchorOf(before)
+        if (fits.isNotEmpty() && fits.first().size >= 2) return // Enough runway left.
+        if (bank?.anchor == anchor) return // Already asked from here.
+        aiVariants.cachedNext(before)?.let { cached ->
+            bank = PredictionBank(anchor, cached)
+            prediction = toPrediction(before, bank!!.resolve(before))
+            return
+        }
+        // Right after a space is when a guess helps most; mid-word, wait for a real pause.
+        delay(if (PredictionBank.trailingPartial(before).isEmpty()) 250 else 450)
         val now = System.currentTimeMillis()
         if (now - lastTypingAt > 4000 || now < aiBackoffUntil) return
+        val gap = lastRequestAt + MIN_REQUEST_GAP_MS - now
+        if (gap > 0) delay(gap)
         // One request at a time, outside this (restartable) effect: a keystroke must not throw the answer away.
         if (predictInFlight) return
         predictInFlight = true
+        lastRequestAt = System.currentTimeMillis()
+        val askedIn = session
+        predictLoading = true
         scope.launch {
-            val result = try { aiVariants.nextWords(before) } finally { predictInFlight = false }
+            val result = try { aiVariants.nextWords(before) } finally {
+                predictInFlight = false
+                predictLoading = false
+            }
             result
                 .onSuccess { aiError = null }
                 .onFailure { err ->
                     aiError = aiErrorLabel(err.message)
                     aiBackoffUntil = System.currentTimeMillis() + AI_BACKOFF_MS
                 }
-            if (result.isFailure || accepting != null) return@launch
-            val now = editor.snapshot(before = PREDICT_WINDOW, after = 40)
-            if (now?.beforeCursor == before && !now.hasSelection) {
-                prediction = validPrediction(before, result.getOrDefault(emptyList()))
-            } else {
-                predictNext() // The text moved on while waiting: ask again for where it is now.
-            }
+            val candidates = result.getOrNull() ?: return@launch
+            if (askedIn != session) return@launch // Another field by now.
+            val fresh = PredictionBank(anchor, candidates)
+            bank = fresh
+            if (accepting != null) return@launch
+            val cur = withContext(Dispatchers.IO) { editor.snapshot(before = PREDICT_WINDOW, after = 40) }
+                ?.takeIf { !it.hasSelection && it.text.substring(it.cursor).isBlank() }?.beforeCursor ?: return@launch
+            // The user kept typing while waiting: the bank still fits if they typed along with it.
+            val fitsNow = fresh.resolve(cur)
+            prediction = toPrediction(cur, fitsNow)
+            if (fitsNow.isEmpty() && PredictionBank.anchorOf(cur) != anchor) predictNext()
         }
+    }
+
+    private fun toPrediction(before: String, fits: List<List<String>>): Prediction? {
+        val top = fits.firstOrNull() ?: return null
+        val alts = fits.drop(1)
+            .filter { foldWord(it.first()) != foldWord(top.first()) }
+            .distinctBy { foldWord(it.first()) }
+            .take(2)
+        return Prediction(before, top, alts)
+    }
+
+    /** Tapped an alternative: its first word goes in; the rest of it becomes the prediction. */
+    fun pickAlternative(alt: List<String>) {
+        val p = prediction ?: return
+        val snap = editor.snapshot(before = PREDICT_WINDOW, after = 0) ?: return
+        if (snap.hasSelection || snap.beforeCursor != p.textBefore) return
+        val partial = PredictionBank.trailingPartial(p.textBefore)
+        editor.apply(snap, listOf(TextEdit(snap.cursor - partial.length, snap.cursor, alt.first() + " ")))
+        val after = p.textBefore.dropLast(partial.length) + alt.first() + " "
+        prediction = toPrediction(after, alt.drop(1).takeIf { it.isNotEmpty() }?.let { listOf(it) }.orEmpty())
+        suggestions = null
+        lastAuto = null
+        lastTypingAt = System.currentTimeMillis()
     }
 
     private fun aiErrorLabel(message: String?): String = when {
@@ -358,17 +467,6 @@ internal class SpaceLensController(
         "401" in message || "403" in message || "API key" in message -> "AI · CHECK KEY"
         "429" in message -> "AI · RATE LIMITED"
         else -> "AI · OFFLINE"
-    }
-
-    private fun validPrediction(before: String, words: List<String>): Prediction? {
-        if (words.isEmpty()) return null
-        val partial = trailingWord(before)
-        if (partial != null) {
-            val first = words.first().trimEnd(',', '.', '!', '?', ';', ':')
-            // The first word must complete what was typed, else the guess is about something else.
-            if (first.length < partial.length || !dev.glasscast.app.core.text.foldWord(first).startsWith(dev.glasscast.app.core.text.foldWord(partial))) return null
-        }
-        return Prediction(before, words)
     }
 
     private fun trailingWord(before: String): String? =
@@ -569,6 +667,8 @@ internal class SpaceLensController(
     fun closeReview() { review = null }
 
     fun reset() {
+        session++
+        bank = null
         dismissLens()
         suggestions = null
         prediction = null
@@ -891,30 +991,56 @@ internal fun SuggestionStrip(suggestions: WordSuggestions, onPick: (Suggestion) 
  * dragging right on the spacebar accepts word by word.
  */
 @Composable
-internal fun PredictionLine(accepted: List<String>, rest: List<String>, onAcceptAll: () -> Unit) {
+internal fun PredictionLine(
+    accepted: List<String>,
+    rest: List<String>,
+    onAcceptAll: () -> Unit,
+    alts: List<List<String>> = emptyList(),
+    onPickAlt: (List<String>) -> Unit = {},
+) {
     val accent = LocalGlassTint.current.color
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(ToolbarHeight)
-            .clip(GlassShapes.Key)
-            .clickable(onClick = onAcceptAll)
-            .padding(horizontal = 14.dp),
+        modifier = Modifier.fillMaxWidth().height(ToolbarHeight).padding(end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = buildAnnotatedString {
-                if (accepted.isNotEmpty()) {
-                    withStyle(SpanStyle(color = accent, fontWeight = FontWeight.SemiBold)) { append(accepted.joinToString(" ")) }
-                    if (rest.isNotEmpty()) append("  ")
-                }
-                withStyle(SpanStyle(color = GlassColors.TextSubtle)) { append(rest.joinToString(" ")) }
-            },
-            fontSize = 16.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        Text("→", color = GlassColors.TextSubtle, fontSize = 15.sp)
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .clip(GlassShapes.Key)
+                .clickable(onClick = onAcceptAll)
+                .padding(start = 14.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = buildAnnotatedString {
+                    if (accepted.isNotEmpty()) {
+                        withStyle(SpanStyle(color = accent, fontWeight = FontWeight.SemiBold)) { append(accepted.joinToString(" ")) }
+                        if (rest.isNotEmpty()) append("  ")
+                    }
+                    withStyle(SpanStyle(color = GlassColors.TextSubtle)) { append(rest.joinToString(" ")) }
+                },
+                fontSize = 16.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text("→", color = GlassColors.TextSubtle, fontSize = 15.sp)
+        }
+        // Other openings: tap one to type its first word (the rest of it then becomes the line).
+        alts.forEach { alt ->
+            Text(
+                text = alt.first(),
+                color = GlassColors.TextPrimary.copy(alpha = 0.82f),
+                fontSize = 14.sp,
+                maxLines = 1,
+                modifier = Modifier
+                    .padding(start = 6.dp)
+                    .clip(GlassShapes.Key)
+                    .background(GlassColors.TextPrimary.copy(alpha = 0.08f))
+                    .clickable { onPickAlt(alt) }
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+            )
+        }
     }
 }

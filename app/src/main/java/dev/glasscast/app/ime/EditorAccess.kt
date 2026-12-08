@@ -25,12 +25,16 @@ internal interface EditorAccess {
     val spellingEnabled: Boolean
     /** The app did not ask for "no suggestions", so silent fixes on space are OK. */
     val autocorrectEnabled: Boolean
+    /** The app asked for no personalized learning (incognito): nothing goes to the AI. */
+    val incognito: Boolean
+
     fun snapshot(before: Int = 600, after: Int = 200): EditorSnapshot?
     /**
      * Applies [edits] in one batch. The cursor ends at [cursorTo] (snapshot-relative) or
      * where it was, shifted by the edits before it.
      */
-    fun apply(snapshot: EditorSnapshot, edits: List<TextEdit>, cursorTo: Int? = null): Boolean
+    /** [selectFrom] (snapshot-relative) keeps a selection from there to the cursor. */
+    fun apply(snapshot: EditorSnapshot, edits: List<TextEdit>, cursorTo: Int? = null, selectFrom: Int? = null): Boolean
 }
 
 internal class InputConnectionEditor(
@@ -53,6 +57,9 @@ internal class InputConnectionEditor(
                 else -> true
             }
         }
+
+    override val incognito: Boolean
+        get() = (editorInfo()?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
 
     override val autocorrectEnabled: Boolean
         get() = spellingEnabled &&
@@ -80,7 +87,7 @@ internal class InputConnectionEditor(
     /** Tracked selection start (from onUpdateSelection), only used by the fallback path. */
     var absoluteSelectionStart: (() -> Int)? = null
 
-    override fun apply(snapshot: EditorSnapshot, edits: List<TextEdit>, cursorTo: Int?): Boolean {
+    override fun apply(snapshot: EditorSnapshot, edits: List<TextEdit>, cursorTo: Int?, selectFrom: Int?): Boolean {
         val ic = connection() ?: return false
         if (edits.isEmpty()) return true
         val sorted = edits.sortedByDescending { it.start }
@@ -94,7 +101,7 @@ internal class InputConnectionEditor(
                 ic.setSelection(snapshot.base + e.start, snapshot.base + e.end)
                 ic.commitText(e.text, 1)
             }
-            ic.setSelection(target, target)
+            ic.setSelection(selectFrom?.let { snapshot.base + it } ?: target, target)
         } finally {
             ic.endBatchEdit()
         }

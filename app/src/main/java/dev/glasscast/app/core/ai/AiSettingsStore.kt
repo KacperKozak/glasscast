@@ -9,6 +9,8 @@ data class AiConfig(
     val baseUrl: String = "https://openrouter.ai/api/v1",
     val model: String = "google/gemini-3.8-flash",
     val apiKey: String = "",
+    /** Model for next-word predictions while typing; blank = [model]. A fast, non-thinking one is best. */
+    val predictModel: String = "",
 )
 
 class AiSettingsStore(context: Context) {
@@ -35,6 +37,7 @@ class AiSettingsStore(context: Context) {
             baseUrl = baseUrl,
             model = model,
             apiKey = apiKey,
+            predictModel = preferences.getString("predictModel", "") ?: "",
         )
     }
 
@@ -54,6 +57,7 @@ class AiSettingsStore(context: Context) {
             putString("baseUrl", config.baseUrl)
             putString("model", config.model)
             putString("apiKey", config.apiKey)
+            putString("predictModel", config.predictModel)
             if (origin != null) {
                 putString("apiKey_$origin", config.apiKey)
                 putString("model_$origin", config.model)

@@ -44,7 +44,7 @@ internal fun resolveAiConfigToSave(original: AiConfig, draft: AiConfig, keyEdite
     val endpoint = parseAiBaseUrl(draft.baseUrl) ?: return null
     if (draft.model.isBlank()) return null
     val key = if (keyEdited || sameOrigin(parseAiBaseUrl(original.baseUrl), endpoint)) draft.apiKey.trim() else ""
-    return AiConfig(draft.baseUrl.trim().trimEnd('/'), draft.model.trim(), key)
+    return AiConfig(draft.baseUrl.trim().trimEnd('/'), draft.model.trim(), key, draft.predictModel.trim())
 }
 
 private fun sameOrigin(a: URI?, b: URI): Boolean = a != null &&
@@ -104,6 +104,8 @@ internal class SettingsState(
         aiOriginKey(draft.baseUrl)?.let { if (value.isNotBlank()) sessionModels[it] = value }
         edit(draft.copy(model = value))
     }
+
+    fun setPredictModel(value: String) = edit(draft.copy(predictModel = value))
 
     fun setApiKey(value: String) {
         aiOriginKey(draft.baseUrl)?.let { sessionKeys[it] = value }

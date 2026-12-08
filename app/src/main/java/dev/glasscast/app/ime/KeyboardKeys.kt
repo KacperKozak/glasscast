@@ -1,6 +1,13 @@
 package dev.glasscast.app.ime
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import android.os.SystemClock
@@ -74,6 +81,9 @@ internal data class KeyOverlayState(
 /** Idle key fill: none. Keys are bare labels; only the spacebar keeps a faint bar. */
 internal val KeyIdle: Color = Color.Transparent
 internal val SpaceIdle: Color = Color(0x0FFFFFFF)
+
+/** Hold before a key's popup opens. Fast typists rest a finger ~100-180ms; shorter turns letters into symbols. */
+private const val HOLD_POPUP_MS = 220L
 
 /**
  * Minimal keycap: no fill, rim or gloss at rest, just a soft rounded highlight while pressed.
@@ -271,7 +281,7 @@ internal fun GestureKeyCap(
                     var holdTriggered = false
 
                     val holdJob = scope.launch {
-                        delay(150)
+                        delay(HOLD_POPUP_MS)
                         if (pressed && overlayOptions == null && abs(totalDx) < quickThresholdPx && abs(totalDy) < quickThresholdPx) {
                             val opts = spec.holdPopup.ifEmpty {
                                 listOfNotNull(spec.left, spec.right, spec.down, spec.up).distinct()
@@ -430,6 +440,7 @@ internal fun SpacebarGestureKey(
     label: String,
     enableCursorGestures: Boolean,
     modifier: Modifier = Modifier,
+    loading: Boolean = false,
     onTap: () -> Unit,
     onMoveCursorBy: (Int) -> Unit,
     onBeginSelect: () -> Boolean,
@@ -601,6 +612,32 @@ internal fun SpacebarGestureKey(
             letterSpacing = 1.2.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
+        )
+        if (loading) LoadingSweep(Modifier.align(Alignment.BottomCenter))
+    }
+}
+
+/** Thin glow sliding along the bottom of the spacebar while AI is thinking. */
+@Composable
+private fun LoadingSweep(modifier: Modifier) {
+    val tint = LocalGlassTint.current.color
+    val t by rememberInfiniteTransition(label = "sweep").animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing)),
+        label = "sweep",
+    )
+    Canvas(modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 5.dp).height(2.dp)) {
+        val seg = size.width * 0.3f
+        val x = -seg + (size.width + seg) * t
+        drawRect(
+            brush = Brush.horizontalGradient(
+                listOf(Color.Transparent, tint.copy(alpha = 0.9f), Color.Transparent),
+                startX = x,
+                endX = x + seg,
+            ),
+            topLeft = Offset(x.coerceAtLeast(0f), 0f),
+            size = Size((x + seg).coerceAtMost(size.width) - x.coerceAtLeast(0f), size.height),
         )
     }
 }

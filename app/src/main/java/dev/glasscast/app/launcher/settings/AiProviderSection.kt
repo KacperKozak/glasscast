@@ -85,6 +85,13 @@ internal fun AiProviderSection(state: SettingsState) {
                 isError = draft.model.isBlank(),
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Next),
             )
+            UnderlineField(
+                value = draft.predictModel,
+                onValueChange = state::setPredictModel,
+                label = "Typing prediction model",
+                placeholder = "Same as Model (fast, non-thinking is best)",
+                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Next),
+            )
             Row(verticalAlignment = Alignment.Bottom) {
                 UnderlineField(
                     value = draft.apiKey,
