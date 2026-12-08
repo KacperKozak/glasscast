@@ -1,6 +1,9 @@
 package dev.glasscast.app.ime
 
 import android.inputmethodservice.InputMethodService
+import android.os.Build
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
@@ -47,6 +50,9 @@ class GlassCastImeService :
     private var selStart = 0
     private var selEnd = 0
     private var selectionSession: SelectionSession? = null
+    private var backHandler: (() -> Boolean)? = null
+    private var backConsumed = false
+    private var backCallback: Any? = null
     private val savedStateRegistryController = SavedStateRegistryController.create(this)
 
     override val lifecycle: Lifecycle get() = lifecycleRegistry
@@ -235,10 +241,47 @@ class GlassCastImeService :
                                 ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
                             }
                         },
+                        setBackHandler = ::setBackHandler,
                     )
                 }
             }
         }
+    }
+
+    /**
+     * Back closes an open keyboard panel first. API 33+ routes Back to the IME through
+     * OnBackInvokedDispatcher, so a callback is registered only while a panel is open.
+     */
+    private fun setBackHandler(handler: (() -> Boolean)?) {
+        backHandler = handler
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val dispatcher = window?.window?.onBackInvokedDispatcher ?: return
+        val existing = backCallback as OnBackInvokedCallback?
+        if (handler == null) {
+            existing?.let { dispatcher.unregisterOnBackInvokedCallback(it) }
+            backCallback = null
+        } else if (existing == null) {
+            val cb = OnBackInvokedCallback { backHandler?.invoke() }
+            dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, cb)
+            backCallback = cb
+        }
+    }
+
+    /** Pre-33 path: Back arrives as a key event; only then does it hide the keyboard. */
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BACK && isInputViewShown && backHandler?.invoke() == true) {
+            backConsumed = true
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BACK && backConsumed) {
+            backConsumed = false
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
     }
 
     override fun onStartInputView(editorInfo: EditorInfo?, restarting: Boolean) {

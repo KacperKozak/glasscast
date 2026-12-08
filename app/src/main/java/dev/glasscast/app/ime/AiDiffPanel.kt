@@ -2,7 +2,6 @@ package dev.glasscast.app.ime
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,7 +10,9 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -79,33 +80,32 @@ internal val AI_ACTIONS = listOf(
     ),
 )
 
+/** AI panel sized to the key area: big action tiles, or the diff review once a result is in. */
 @Composable
 internal fun AiPanelContent(
     loading: Boolean,
     error: String?,
     diffSession: AiDiffSession?,
+    modifier: Modifier,
     onRunAction: (AiAction) -> Unit,
     onToggleHunk: (Int) -> Unit,
     onToggleReprompt: () -> Unit,
-    onSendReprompt: () -> Unit,
     onApplyDiff: () -> Unit,
     onCancelDiff: () -> Unit,
 ) {
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 6.dp),
+        modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (diffSession == null) {
-            AiActionRow(loading, onRunAction)
+            AiActionGrid(loading, Modifier.weight(1f), onRunAction)
         } else {
             AiDiffCard(
                 session = diffSession,
                 loading = loading,
+                modifier = Modifier.weight(1f),
                 onToggleHunk = onToggleHunk,
                 onToggleReprompt = onToggleReprompt,
-                onSendReprompt = onSendReprompt,
                 onApplyDiff = onApplyDiff,
                 onCancelDiff = onCancelDiff,
             )
@@ -115,32 +115,41 @@ internal fun AiPanelContent(
             Text(
                 text = error,
                 color = GlassColors.Rose.copy(alpha = 0.85f),
-                fontSize = 11.sp,
+                fontSize = 12.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 6.dp),
             )
         }
     }
 }
 
+/** 2×2 grid of large action tiles. */
 @Composable
-private fun AiActionRow(loading: Boolean, onRunAction: (AiAction) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        AI_ACTIONS.forEach { action ->
-            GlassChip(
-                label = action.label,
-                leading = action.icon,
-                onClick = { onRunAction(action) },
-                enabled = !loading,
-                compact = true,
-            )
+private fun AiActionGrid(loading: Boolean, modifier: Modifier, onRunAction: (AiAction) -> Unit) {
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(KeyGap)) {
+            AI_ACTIONS.chunked(2).forEach { pair ->
+                Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(KeyGap)) {
+                    pair.forEach { action ->
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .glassSurface(GlassShapes.Tile, GlassColors.Card)
+                                .clickable(enabled = !loading) { onRunAction(action) },
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            val fg = if (loading) GlassColors.TextSubtle else GlassColors.TextPrimary
+                            if (action.icon != null) Icon(action.icon, null, tint = fg, modifier = Modifier.size(16.dp))
+                            Text(action.label, color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
+            }
         }
-        if (loading) AiSpinner(16.dp)
+        if (loading) AiSpinner(28.dp)
     }
 }
 
@@ -158,20 +167,20 @@ private fun AiSpinner(size: Dp) {
 private fun AiDiffCard(
     session: AiDiffSession,
     loading: Boolean,
+    modifier: Modifier,
     onToggleHunk: (Int) -> Unit,
     onToggleReprompt: () -> Unit,
-    onSendReprompt: () -> Unit,
     onApplyDiff: () -> Unit,
     onCancelDiff: () -> Unit,
 ) {
     val changes = session.segments.filterIsInstance<DiffSegment.Change>()
     val acceptedCount = changes.count { it.accepted }
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .glassSurface(GlassShapes.Card, GlassColors.Card)
             .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -194,11 +203,7 @@ private fun AiDiffCard(
             if (loading) AiSpinner(14.dp)
         }
 
-        DiffTokens(session.segments, onToggleHunk)
-
-        if (session.repromptMode) {
-            RepromptBar(session.repromptInput, loading, onSendReprompt)
-        }
+        DiffTokens(session.segments, Modifier.weight(1f), onToggleHunk)
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -206,15 +211,13 @@ private fun AiDiffCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             GlassChip(
-                label = "Cancel",
+                label = "Discard",
                 onClick = onCancelDiff,
-                compact = true,
                 labelColor = GlassColors.TextMuted,
             )
             GlassChip(
                 label = "Re-prompt",
                 onClick = onToggleReprompt,
-                compact = true,
                 selected = session.repromptMode,
                 accent = LocalGlassTint.current.color,
                 leading = PhosphorIcons.Regular.PencilSimple,
@@ -224,7 +227,6 @@ private fun AiDiffCard(
                 label = if (changes.isEmpty()) "Done" else "Apply $acceptedCount/${changes.size}",
                 onClick = onApplyDiff,
                 enabled = !loading,
-                compact = true,
                 selected = true,
                 leading = PhosphorIcons.Regular.Check,
             )
@@ -235,11 +237,10 @@ private fun AiDiffCard(
 /** Scrollable, clickable word-diff tokens. Accepted hunks glow cyan, rejected ones fade to rose. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DiffTokens(segments: List<DiffSegment>, onToggleHunk: (Int) -> Unit) {
+private fun DiffTokens(segments: List<DiffSegment>, modifier: Modifier, onToggleHunk: (Int) -> Unit) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .heightIn(max = 92.dp)
             .verticalScroll(rememberScrollState()),
     ) {
         FlowRow(
@@ -282,37 +283,43 @@ private fun DiffTokens(segments: List<DiffSegment>, onToggleHunk: (Int) -> Unit)
     }
 }
 
+/** Re-prompt input shown in the toolbar row while the keys type the tweak. */
 @Composable
-private fun RepromptBar(input: String, loading: Boolean, onSend: () -> Unit) {
+internal fun RepromptBar(input: String, loading: Boolean, onClose: () -> Unit, onSend: () -> Unit) {
+    val accent = LocalGlassTint.current.color
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .glassSurface(GlassShapes.Pill, GlassColors.KeyActionBg)
-            .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+            .height(ToolbarHeight)
+            .padding(horizontal = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        PanelCloseButton(onClose, "Back to AI result")
         Text(
             text = input.ifEmpty { "Type a tweak (e.g. more casual)…" },
             color = if (input.isEmpty()) GlassColors.TextSubtle else GlassColors.TextPrimary,
-            fontSize = 12.sp,
-            modifier = Modifier.weight(1f),
+            fontSize = 14.sp,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            overflow = TextOverflow.StartEllipsis,
+            modifier = Modifier
+                .weight(1f)
+                .glassSurface(GlassShapes.Pill, GlassColors.KeyActionBg)
+                .padding(horizontal = 14.dp, vertical = 9.dp),
         )
         Box(
             modifier = Modifier
-                .size(30.dp)
+                .size(PanelCloseSize)
                 .clip(GlassShapes.Pill)
-                .background(LocalGlassTint.current.color.copy(alpha = 0.14f))
-                .clickable(enabled = !loading) { onSend() },
+                .background(accent.copy(alpha = 0.16f))
+                .clickable(enabled = !loading && input.isNotBlank()) { onSend() },
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                imageVector = PhosphorIcons.Regular.PaperPlaneRight,
-                contentDescription = "Send re-prompt",
-                tint = LocalGlassTint.current.color,
-                modifier = Modifier.size(15.dp),
-            )
+            if (loading) {
+                AiSpinner(16.dp)
+            } else {
+                Icon(PhosphorIcons.Regular.PaperPlaneRight, "Send re-prompt", tint = accent, modifier = Modifier.size(17.dp))
+            }
         }
     }
 }

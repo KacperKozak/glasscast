@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +64,7 @@ internal fun KeyboardScreen(
     onUpdateWordSelection: (Int) -> Unit,
     onEndWordSelection: () -> Unit,
     onEnter: () -> Unit,
+    setBackHandler: ((() -> Boolean)?) -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -222,6 +224,36 @@ internal fun KeyboardScreen(
         }
     }
 
+    fun closePanel() {
+        panelMode = ImePanelMode.NONE
+        castQuery = ""
+        aiDiffSession = null
+        aiError = null
+    }
+
+    /** Back closes the innermost layer: re-prompt input, then any open panel. */
+    fun closeTopLayer(): Boolean {
+        val diff = aiDiffSession
+        return when {
+            panelMode == ImePanelMode.AI && diff?.repromptMode == true -> {
+                aiDiffSession = diff.copy(repromptMode = false)
+                true
+            }
+            panelMode != ImePanelMode.NONE -> {
+                closePanel()
+                true
+            }
+            else -> false
+        }
+    }
+
+    // Only claim Back while something is open, so Back still hides the keyboard otherwise.
+    val hasOpenLayer = panelMode != ImePanelMode.NONE
+    DisposableEffect(hasOpenLayer) {
+        setBackHandler(if (hasOpenLayer) ({ closeTopLayer() }) else null)
+        onDispose { setBackHandler(null) }
+    }
+
     fun handleEnter() {
         when {
             panelMode == ImePanelMode.CAST -> castResults.firstOrNull()?.let { handleCastResult(it) }
@@ -244,65 +276,77 @@ internal fun KeyboardScreen(
         // Floating key gesture / 150ms hold overlay strip
         keyOverlay?.let { KeyOverlayStrip(it) }
 
-        // 1. Top toolbar (no PL toggle — Polish diacritics live under keys!)
-        KeyboardToolbar(panelMode = panelMode, statusLabel = spaceStatusLabel, onToggle = ::togglePanel)
-
-        // 2. Inline panels (Cast / Clipboard / Snippets / Interactive AI Diff)
-        when (panelMode) {
-            ImePanelMode.CAST -> CastPanel(
+        // 1. Toolbar row (fixed height). Cast and the AI re-prompt take it over inline so the keys stay put.
+        val reprompting = panelMode == ImePanelMode.AI && aiDiffSession?.repromptMode == true
+        when {
+            panelMode == ImePanelMode.CAST -> CastBar(
                 query = castQuery,
                 results = castResults,
-                onClear = { castQuery = "" },
+                onClose = ::closePanel,
                 onResult = ::handleCastResult,
             )
-            ImePanelMode.CLIPBOARD -> ClipboardPanel(clips) { clip ->
-                onCommitText(clip.text)
-                panelMode = ImePanelMode.NONE
-            }
-            ImePanelMode.SNIPPETS -> SnippetsPanel(snippets) { snip ->
-                onCommitText(snip.content())
-                panelMode = ImePanelMode.NONE
-            }
-            ImePanelMode.AI -> AiPanelContent(
+            reprompting -> RepromptBar(
+                input = aiDiffSession?.repromptInput.orEmpty(),
                 loading = aiLoading,
-                error = aiError,
-                diffSession = aiDiffSession,
-                onRunAction = ::runAiTransform,
-                onToggleHunk = { hunkId ->
-                    aiDiffSession = aiDiffSession?.let { s ->
-                        s.copy(segments = WordDiff.toggleHunk(s.segments, hunkId))
-                    }
-                },
-                onToggleReprompt = {
-                    aiDiffSession = aiDiffSession?.let { s ->
-                        s.copy(repromptMode = !s.repromptMode)
-                    }
-                },
-                onSendReprompt = ::runReprompt,
-                onApplyDiff = {
-                    val session = aiDiffSession ?: return@AiPanelContent
-                    val finalText = WordDiff.reconstruct(session.segments)
-                    if (session.target.replace(finalText)) {
-                        aiDiffSession = null
-                        aiError = null
-                        panelMode = ImePanelMode.NONE
-                    } else {
-                        aiError = "Text changed before apply. Run again."
-                        aiDiffSession = null
-                    }
-                },
-                onCancelDiff = {
-                    aiDiffSession = null
-                    aiError = null
-                },
+                onClose = { closeTopLayer() },
+                onSend = ::runReprompt,
             )
-            ImePanelMode.NONE -> Unit
+            else -> KeyboardToolbar(
+                panelMode = panelMode,
+                statusLabel = spaceStatusLabel,
+                onToggle = ::togglePanel,
+                onClose = ::closePanel,
+            )
         }
 
         Spacer(Modifier.height(6.dp))
 
-        // 3. Main keyboard body: either 3x3 Numpad + Symbols OR Gesture QWERTY
-        if (numpadMode) {
+        // 2. Clip / Snip / AI replace the keys at the same height, so the keyboard never resizes.
+        val panelArea = Modifier.height(KeyHeight * 4 + KeyRowGap * 3)
+        val fullPanel = panelMode == ImePanelMode.CLIPBOARD ||
+            panelMode == ImePanelMode.SNIPPETS ||
+            (panelMode == ImePanelMode.AI && !reprompting)
+        if (fullPanel) {
+            when (panelMode) {
+                ImePanelMode.CLIPBOARD -> ClipboardPanel(clips, panelArea) { clip ->
+                    onCommitText(clip.text)
+                    closePanel()
+                }
+                ImePanelMode.SNIPPETS -> SnippetsPanel(snippets, panelArea) { snip ->
+                    onCommitText(snip.content())
+                    closePanel()
+                }
+                else -> AiPanelContent(
+                    loading = aiLoading,
+                    error = aiError,
+                    diffSession = aiDiffSession,
+                    modifier = panelArea,
+                    onRunAction = ::runAiTransform,
+                    onToggleHunk = { hunkId ->
+                        aiDiffSession = aiDiffSession?.let { s ->
+                            s.copy(segments = WordDiff.toggleHunk(s.segments, hunkId))
+                        }
+                    },
+                    onToggleReprompt = {
+                        aiDiffSession = aiDiffSession?.let { s -> s.copy(repromptMode = true) }
+                    },
+                    onApplyDiff = {
+                        val session = aiDiffSession ?: return@AiPanelContent
+                        val finalText = WordDiff.reconstruct(session.segments)
+                        if (session.target.replace(finalText)) {
+                            closePanel()
+                        } else {
+                            aiError = "Text changed before apply. Run again."
+                            aiDiffSession = null
+                        }
+                    },
+                    onCancelDiff = {
+                        aiDiffSession = null
+                        aiError = null
+                    },
+                )
+            }
+        } else if (numpadMode) {
             NumpadSection(
                 onKey = ::handleKeyInput,
                 onBackspaceTap = ::handleBackspaceTap,
