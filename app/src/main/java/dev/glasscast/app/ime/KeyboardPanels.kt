@@ -1,6 +1,18 @@
 package dev.glasscast.app.ime
 
 import androidx.compose.foundation.background
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,17 +26,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
-import dev.glasscast.app.ui.theme.hairline
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -36,13 +44,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.adamglin.PhosphorIcons
-import com.adamglin.phosphoricons.Regular
-import com.adamglin.phosphoricons.regular.ClipboardText
-import com.adamglin.phosphoricons.regular.Lightning
-import com.adamglin.phosphoricons.regular.MagicWand
-import com.adamglin.phosphoricons.regular.Sparkle
-import com.adamglin.phosphoricons.regular.X
 import dev.glasscast.app.core.CastResult
 import dev.glasscast.app.core.ClipItem
 import dev.glasscast.app.core.Snippet
@@ -95,133 +96,109 @@ internal fun KeyOverlayStrip(overlay: KeyOverlayState) {
     }
 }
 
-/** Size of the close button; big enough to hit without looking. */
-internal val PanelCloseSize = 40.dp
-
-/** Height of the toolbar row. Fixed so Cast / re-prompt bars never resize the keyboard. */
+/** Height of the tab row. */
 internal val ToolbarHeight = 44.dp
 
-/** Round X button that closes the open panel (Back can't be relied on inside an IME). */
-@Composable
-internal fun PanelCloseButton(onClick: () -> Unit, description: String = "Close") {
-    Box(
-        modifier = Modifier
-            .size(PanelCloseSize)
-            .clip(GlassShapes.Pill)
-            .background(GlassColors.KeyActionBg)
-            .hairline(GlassShapes.Pill)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(PhosphorIcons.Regular.X, description, tint = GlassColors.TextPrimary, modifier = Modifier.size(18.dp))
-    }
-}
+/** Height of the Cast / re-prompt input strip that slides in under the tabs. */
+internal val InputStripHeight = 40.dp
 
-/** Tool chips (Cast / Clip / Snip / AI) stretched across the row, plus a close button while a panel is open. */
+/** Flat tile fill used by every panel surface: no rim, no gloss. */
+internal val PanelFill = Color(0x0DFFFFFF)
+
+private data class ImeTab(val mode: ImePanelMode, val label: String)
+
+/** Type sits in the middle so going back to typing is always one thumb-tap away. */
+private val IME_TABS = listOf(
+    ImeTab(ImePanelMode.CAST, "Cast"),
+    ImeTab(ImePanelMode.CLIPBOARD, "Clip"),
+    ImeTab(ImePanelMode.NONE, "Type"),
+    ImeTab(ImePanelMode.SNIPPETS, "Snip"),
+    ImeTab(ImePanelMode.AI, "AI"),
+)
+
+/** Text-only tabs with a soft pill that springs under the active one. The row never changes shape. */
 @Composable
-internal fun KeyboardToolbar(
-    panelMode: ImePanelMode,
-    statusLabel: String?,
-    onToggle: (ImePanelMode) -> Unit,
-    onClose: () -> Unit,
-) {
+internal fun KeyboardTabs(current: ImePanelMode, onSelect: (ImePanelMode) -> Unit) {
     val accent = LocalGlassTint.current.color
-    Row(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .height(ToolbarHeight)
-            .padding(horizontal = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .height(ToolbarHeight),
     ) {
-        ToolbarChip("Cast", PhosphorIcons.Regular.Sparkle, ImePanelMode.CAST, accent, panelMode, onToggle)
-        ToolbarChip("Clip", PhosphorIcons.Regular.ClipboardText, ImePanelMode.CLIPBOARD, accent, panelMode, onToggle)
-        ToolbarChip("Snip", PhosphorIcons.Regular.Lightning, ImePanelMode.SNIPPETS, accent, panelMode, onToggle)
-        ToolbarChip("AI", PhosphorIcons.Regular.MagicWand, ImePanelMode.AI, accent, panelMode, onToggle)
-        when {
-            panelMode != ImePanelMode.NONE -> PanelCloseButton(onClose)
-            statusLabel != null -> Text(
-                text = statusLabel,
-                color = accent,
-                fontSize = 10.sp,
-                letterSpacing = 1.4.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier
-                    .tintWash(GlassShapes.Pill, 0.7f)
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-            )
+        val tabWidth = maxWidth / IME_TABS.size
+        val index = IME_TABS.indexOfFirst { it.mode == current }.coerceAtLeast(0)
+        val indicatorX by animateDpAsState(
+            targetValue = tabWidth * index,
+            animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+            label = "Tab indicator",
+        )
+        Box(
+            Modifier
+                .offset(x = indicatorX)
+                .width(tabWidth)
+                .fillMaxHeight()
+                .padding(horizontal = 6.dp, vertical = 6.dp)
+                .clip(GlassShapes.Pill)
+                .background(accent.copy(alpha = 0.13f)),
+        )
+        Row(Modifier.fillMaxSize()) {
+            IME_TABS.forEach { tab ->
+                val selected = tab.mode == current
+                val color by animateColorAsState(
+                    targetValue = if (selected) accent else GlassColors.TextMuted,
+                    animationSpec = tween(180),
+                    label = "Tab label",
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            role = Role.Tab,
+                        ) { onSelect(tab.mode) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = tab.label,
+                        color = color,
+                        fontSize = 14.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+            }
         }
     }
 }
 
+/** Cast strip under the tabs: the typed query, then results. Enter picks the first one. */
 @Composable
-private fun RowScope.ToolbarChip(
-    label: String,
-    icon: ImageVector,
-    mode: ImePanelMode,
-    accent: Color,
-    current: ImePanelMode,
-    onToggle: (ImePanelMode) -> Unit,
-) {
-    val active = current == mode
-    Row(
-        modifier = Modifier
-            .weight(1f)
-            .height(36.dp)
-            .then(
-                if (active) Modifier.tintWash(GlassShapes.Pill, 0.85f, color = accent)
-                else Modifier.clip(GlassShapes.Pill).hairline(GlassShapes.Pill),
-            )
-            .clickable(role = Role.Tab) { onToggle(mode) },
-        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        val fg = if (active) accent else GlassColors.TextMuted
-        Icon(icon, null, tint = fg, modifier = Modifier.size(14.dp))
-        Text(label, color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-    }
-}
-
-/**
- * Cast lives inside the toolbar row: close, the typed query, then results as chips.
- * The keys stay below, so the keyboard keeps its size. Enter picks the first result.
- */
-@Composable
-internal fun CastBar(
+internal fun CastStrip(
     query: String,
     results: List<CastResult>,
-    onClose: () -> Unit,
     onResult: (CastResult) -> Unit,
 ) {
     val accent = LocalGlassTint.current.color
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(ToolbarHeight)
-            .padding(horizontal = 2.dp),
+            .height(InputStripHeight),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PanelCloseButton(onClose, "Close Cast")
-        Row(
+        Text(
+            text = query.ifEmpty { "Type to cast…" },
+            color = if (query.isEmpty()) GlassColors.TextSubtle else accent,
+            fontSize = 14.sp,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1,
+            overflow = TextOverflow.StartEllipsis,
             modifier = Modifier
-                .widthIn(min = 64.dp, max = 132.dp)
-                .height(36.dp)
-                .tintWash(GlassShapes.Pill, 0.6f)
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(PhosphorIcons.Regular.Sparkle, null, tint = accent, modifier = Modifier.size(13.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = query.ifEmpty { "Cast…" },
-                color = if (query.isEmpty()) GlassColors.TextSubtle else accent,
-                fontSize = 14.sp,
-                fontFamily = FontFamily.Monospace,
-                maxLines = 1,
-                overflow = TextOverflow.StartEllipsis,
-            )
-        }
+                .widthIn(max = 132.dp)
+                .padding(start = 10.dp, end = 4.dp),
+        )
         LazyRow(
             modifier = Modifier.weight(1f),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -230,7 +207,7 @@ internal fun CastBar(
             if (results.isEmpty()) {
                 item {
                     Text(
-                        text = if (query.isEmpty()) "calc, clip, snippet, app" else "No matches",
+                        text = if (query.isEmpty()) "calc · clip · snippet · app" else "No matches",
                         color = GlassColors.TextSubtle,
                         fontSize = 12.sp,
                         maxLines = 1,
@@ -257,11 +234,9 @@ private fun CastResultChip(result: CastResult, primary: Boolean, onClick: () -> 
     val accent = LocalGlassTint.current.color
     Box(
         modifier = Modifier
-            .height(36.dp)
-            .then(
-                if (primary) Modifier.tintWash(GlassShapes.Pill, 0.85f, color = accent)
-                else Modifier.clip(GlassShapes.Pill).background(GlassColors.Card),
-            )
+            .height(32.dp)
+            .clip(GlassShapes.Pill)
+            .background(if (primary) accent.copy(alpha = 0.14f) else PanelFill)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
@@ -311,18 +286,18 @@ internal fun SnippetsPanel(snippets: List<Snippet>, modifier: Modifier, onPick: 
         items(snippets) { snip ->
             PanelTile(onClick = { onPick(snip) }) {
                 Text(
-                    text = snip.keyword,
-                    color = LocalGlassTint.current.color,
-                    fontSize = 13.sp,
-                    fontFamily = FontFamily.Monospace,
+                    text = snip.title,
+                    color = GlassColors.TextPrimary.copy(alpha = 0.92f),
+                    fontSize = 14.sp,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = snip.title,
-                    color = GlassColors.TextPrimary.copy(alpha = 0.9f),
-                    fontSize = 13.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                    text = snip.keyword,
+                    color = GlassColors.TextSubtle,
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
                 )
             }
         }
@@ -341,8 +316,8 @@ private fun PanelGrid(modifier: Modifier, content: LazyGridScope.() -> Unit) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
         modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(KeyGap),
-        verticalArrangement = Arrangement.spacedBy(KeyGap),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
         content = content,
     )
 }
@@ -352,11 +327,12 @@ private fun PanelTile(onClick: () -> Unit, content: @Composable () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 62.dp)
-            .glassSurface(GlassShapes.Tile, GlassColors.Card)
+            .heightIn(min = 60.dp)
+            .clip(GlassShapes.Key)
+            .background(PanelFill)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
     ) {
         content()
     }

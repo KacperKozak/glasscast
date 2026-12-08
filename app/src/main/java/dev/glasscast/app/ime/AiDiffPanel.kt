@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.adamglin.PhosphorIcons
 import com.adamglin.phosphoricons.Regular
+import com.adamglin.phosphoricons.regular.ArrowLeft
 import com.adamglin.phosphoricons.regular.ArrowRight
 import com.adamglin.phosphoricons.regular.Check
 import com.adamglin.phosphoricons.regular.PaperPlaneRight
@@ -42,7 +43,6 @@ import dev.glasscast.app.ui.theme.GlassChip
 import dev.glasscast.app.ui.theme.GlassColors
 import dev.glasscast.app.ui.theme.LocalGlassTint
 import dev.glasscast.app.ui.theme.GlassShapes
-import dev.glasscast.app.ui.theme.glassSurface
 
 internal data class AiAction(
     val label: String,
@@ -128,15 +128,16 @@ internal fun AiPanelContent(
 @Composable
 private fun AiActionGrid(loading: Boolean, modifier: Modifier, onRunAction: (AiAction) -> Unit) {
     Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(KeyGap)) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             AI_ACTIONS.chunked(2).forEach { pair ->
-                Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(KeyGap)) {
+                Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     pair.forEach { action ->
                         Row(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
-                                .glassSurface(GlassShapes.Tile, GlassColors.Card)
+                                .clip(GlassShapes.Key)
+                                .background(PanelFill)
                                 .clickable(enabled = !loading) { onRunAction(action) },
                             horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                             verticalAlignment = Alignment.CenterVertically,
@@ -178,8 +179,9 @@ private fun AiDiffCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .glassSurface(GlassShapes.Card, GlassColors.Card)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .clip(GlassShapes.Key)
+            .background(PanelFill)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(
@@ -283,35 +285,39 @@ private fun DiffTokens(segments: List<DiffSegment>, modifier: Modifier, onToggle
     }
 }
 
-/** Re-prompt input shown in the toolbar row while the keys type the tweak. */
+/** Re-prompt strip under the tabs while the keys type the tweak. */
 @Composable
-internal fun RepromptBar(input: String, loading: Boolean, onClose: () -> Unit, onSend: () -> Unit) {
+internal fun RepromptStrip(input: String, loading: Boolean, onBack: () -> Unit, onSend: () -> Unit) {
     val accent = LocalGlassTint.current.color
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(ToolbarHeight)
-            .padding(horizontal = 2.dp),
+            .height(InputStripHeight),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PanelCloseButton(onClose, "Back to AI result")
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(GlassShapes.Pill)
+                .clickable(onClick = onBack),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(PhosphorIcons.Regular.ArrowLeft, "Back to AI result", tint = GlassColors.TextMuted, modifier = Modifier.size(18.dp))
+        }
         Text(
             text = input.ifEmpty { "Type a tweak (e.g. more casual)…" },
             color = if (input.isEmpty()) GlassColors.TextSubtle else GlassColors.TextPrimary,
             fontSize = 14.sp,
             maxLines = 1,
             overflow = TextOverflow.StartEllipsis,
-            modifier = Modifier
-                .weight(1f)
-                .glassSurface(GlassShapes.Pill, GlassColors.KeyActionBg)
-                .padding(horizontal = 14.dp, vertical = 9.dp),
+            modifier = Modifier.weight(1f),
         )
         Box(
             modifier = Modifier
-                .size(PanelCloseSize)
+                .size(36.dp)
                 .clip(GlassShapes.Pill)
-                .background(accent.copy(alpha = 0.16f))
+                .background(accent.copy(alpha = 0.14f))
                 .clickable(enabled = !loading && input.isNotBlank()) { onSend() },
             contentAlignment = Alignment.Center,
         ) {
