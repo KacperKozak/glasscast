@@ -131,7 +131,23 @@ internal data class AcceptDrag(
     val steps: Int,
     /** Length of the text currently in the editor from [start] (partial or accepted words). */
     val length: Int,
-)
+    /** Text before [start], shown for context while choosing. */
+    val context: String = "",
+    /** Ways to go on after [optionsAt] accepted words, flicked through with ↑ / ↓ ([index] is shown). */
+    val options: List<List<String>> = emptyList(),
+    val optionsAt: Int = -1,
+    val index: Int = 0,
+    /** Asking the AI for more ways to go on. */
+    val loading: Boolean = false,
+    /** ↑ ran past the last option: move on as soon as more arrive. */
+    val wantNext: Boolean = false,
+) {
+    val rest: List<String> get() = words.drop(accepted)
+    /** Ways to go on other than the shown one, next first (only once ↑ was used at this point). */
+    val upcoming: List<List<String>> get() = if (optionsAt == accepted) options.drop(index + 1) else emptyList()
+
+    fun withOption(i: Int) = copy(index = i, words = words.take(accepted) + options[i], wantNext = false)
+}
 
 internal data class WordSuggestions(val snapshot: EditorSnapshot, val span: WordSpan, val slots: List<Suggestion?>)
 
@@ -500,7 +516,10 @@ internal class SpaceLensController(
             val before = snap.beforeCursor
             val words = acceptableWords(before) ?: return -1
             val partial = trailingWord(before).orEmpty()
-            AcceptDrag(snap.base + snap.cursor - partial.length, partial, words, 0, 0, partial.length)
+            AcceptDrag(
+                snap.base + snap.cursor - partial.length, partial, words, 0, 0, partial.length,
+                context = before.dropLast(partial.length).takeLast(80),
+            )
         }
         val total = (a.steps + steps).coerceIn(0, a.words.size * ACCEPT_STEP)
         val accepted = (total + ACCEPT_STEP - 1) / ACCEPT_STEP
@@ -518,11 +537,85 @@ internal class SpaceLensController(
         return 1
     }
 
+    /**
+     * Finger moved up (+1) or down (-1) mid-accept: show the next / previous way the text could
+     * go on from the words accepted so far. Past the last known one, asks the AI for more.
+     * Returns true when the shown option changed.
+     */
+    fun cycleAccept(dir: Int): Boolean {
+        var a = accepting ?: return false
+        if (a.optionsAt != a.accepted) {
+            val before = editor.snapshot(before = PREDICT_WINDOW, after = 0)?.beforeCursor ?: return false
+            val known = bank?.resolve(before).orEmpty()
+            a = a.copy(options = (listOf(a.rest) + known).distinctBy(::optionKey), optionsAt = a.accepted, index = 0, wantNext = false)
+        }
+        val target = a.index + dir
+        return when {
+            target < 0 -> { accepting = a; false }
+            target < a.options.size -> { accepting = a.withOption(target); true }
+            else -> {
+                accepting = a.copy(wantNext = true)
+                requestMoreOptions()
+                false
+            }
+        }
+    }
+
+    private fun optionKey(words: List<String>) = words.joinToString(" ") { foldWord(it) }
+
+    /** More ways to go on from the accept point, told what was already offered. */
+    private fun requestMoreOptions() {
+        val a = accepting ?: return
+        if (a.loading || predictInFlight || !aiEnabled || editor.incognito) return
+        if (System.currentTimeMillis() < aiBackoffUntil) return
+        val before = editor.snapshot(before = PREDICT_WINDOW, after = 0)?.beforeCursor ?: return
+        val avoid = a.options.filter { it.isNotEmpty() }.map { it.joinToString(" ") }
+        predictInFlight = true
+        predictLoading = true
+        lastRequestAt = System.currentTimeMillis()
+        accepting = a.copy(loading = true)
+        val askedIn = session
+        scope.launch {
+            val result = try { aiVariants.nextWords(before, avoid) } finally {
+                predictInFlight = false
+                predictLoading = false
+            }
+            result
+                .onSuccess { aiError = null }
+                .onFailure { err ->
+                    aiError = aiErrorLabel(err.message)
+                    aiBackoffUntil = System.currentTimeMillis() + AI_BACKOFF_MS
+                }
+            val now = accepting ?: return@launch
+            val samePlace = askedIn == session && now.start == a.start && now.accepted == a.optionsAt && now.optionsAt == a.optionsAt
+            if (!samePlace) {
+                if (now.loading) accepting = now.copy(loading = false, wantNext = false)
+                return@launch
+            }
+            val got = result.getOrNull().orEmpty()
+            if (got.isNotEmpty()) bank = PredictionBank(PredictionBank.anchorOf(before), got)
+            val merged = (now.options + got).distinctBy(::optionKey)
+            var next = now.copy(options = merged, loading = false, wantNext = false)
+            if (now.wantNext && merged.size > now.index + 1) {
+                next = next.withOption(now.index + 1)
+                optionArrived?.invoke()
+            }
+            accepting = next
+        }
+    }
+
+    /** Haptic tick when a late AI answer moves the shown option. */
+    var optionArrived: (() -> Unit)? = null
+
     /** Finger lifted: keep what was accepted; the rest of the prediction stays for the next drag. */
     fun endAccept() {
         val a = accepting ?: return
         accepting = null
-        if (a.accepted == 0) return
+        if (a.accepted == 0) {
+            // Flicked to another option without taking a word: that one is the prediction now.
+            if (a.index > 0) editor.snapshot(before = PREDICT_WINDOW, after = 0)?.beforeCursor?.let { prediction = Prediction(it, a.words) }
+            return
+        }
         val first = a.words.first()
         if (a.partial.isNotEmpty() && !first.startsWith(a.partial, ignoreCase = true)) engine.value?.user?.accept(a.partial, first)
         suggestions = null
@@ -533,7 +626,7 @@ internal class SpaceLensController(
 
     /** Tap on the prediction line: accept all of it. */
     fun acceptAll() {
-        if (dragAccept(ACCEPT_STEP * 10) >= 0) endAccept()
+        if (dragAccept(ACCEPT_STEP * 100) >= 0) endAccept()
     }
 
     fun dismissLens() {

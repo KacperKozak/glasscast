@@ -13,8 +13,7 @@ data class PredictionBank(val anchor: String, val candidates: List<List<String>>
      * in the case it was typed). Empty when [before] left the anchor or nothing fits.
      */
     fun resolve(before: String): List<List<String>> {
-        if (!before.startsWith(anchor)) return emptyList()
-        val delta = before.substring(anchor.length)
+        val delta = deltaSince(before) ?: return emptyList()
         val tokens = delta.split(WHITESPACE).filter { it.isNotEmpty() }
         val open = delta.isNotEmpty() && !delta.last().isWhitespace()
         val done = if (open) tokens.dropLast(1) else tokens
@@ -34,7 +33,20 @@ data class PredictionBank(val anchor: String, val candidates: List<List<String>>
         return out.distinctBy { it.joinToString(" ") { w -> w.lowercase() } }
     }
 
+    /**
+     * What was typed after [anchor], or null when [before] left it. Long texts arrive as a window
+     * of the last few hundred characters that slides as the user types, so a long anchor is
+     * found by its tail instead of from the start.
+     */
+    private fun deltaSince(before: String): String? {
+        if (before.startsWith(anchor)) return before.substring(anchor.length)
+        if (anchor.length < TAIL) return null
+        val i = before.lastIndexOf(anchor.takeLast(TAIL))
+        return if (i < 0) null else before.substring(i + TAIL)
+    }
+
     companion object {
+        private const val TAIL = 80
         private val WHITESPACE = Regex("\\s+")
         private val TRAILING_PUNCT = charArrayOf(',', '.', '!', '?', ';', ':', '…')
 
@@ -44,7 +56,7 @@ data class PredictionBank(val anchor: String, val candidates: List<List<String>>
         fun trailingPartial(before: String): String = before.takeLastWhile { it.isLetterOrDigit() || it == '\'' || it == '’' }
 
         /** Model reply, one continuation per line, into word lists (dedup, at most [max]). */
-        fun parse(reply: String, max: Int = 8, maxWords: Int = 5): List<List<String>> =
+        fun parse(reply: String, max: Int = 8, maxWords: Int = 16): List<List<String>> =
             reply.lineSequence()
                 .map { it.trim().trimStart('-', '•', '*', ' ').replace(Regex("""^\d+[.)]\s*"""), "").trim('"', '“', '”', '«', '»', ' ') }
                 .filter { it.isNotEmpty() }

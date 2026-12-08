@@ -38,14 +38,15 @@ class AiVariants(private val provider: AiProvider) {
      * Several likely continuations of [textBefore] (the text up to the cursor), most likely first,
      * each starting with a different word. When it ends mid-word, every first word completes it.
      */
-    suspend fun nextWords(textBefore: String): Result<List<List<String>>> {
-        cachedNext(textBefore)?.let { return Result.success(it) }
+    suspend fun nextWords(textBefore: String, avoid: List<String> = emptyList()): Result<List<List<String>>> {
+        if (avoid.isEmpty()) cachedNext(textBefore)?.let { return Result.success(it) }
         val midWord = textBefore.lastOrNull()?.isLetter() == true
-        val input = "Text before the cursor: «$textBefore»\nEnds mid-word: ${if (midWord) "yes" else "no"}"
+        val input = "Text before the cursor: «$textBefore»\nEnds mid-word: ${if (midWord) "yes" else "no"}" +
+            (if (avoid.isEmpty()) "" else "\nAlready offered, give different ones: " + avoid.joinToString(" | "))
         val result = provider.transform(NEXT_PROMPT, input, NEXT_OPTIONS)
         result.exceptionOrNull()?.let { android.util.Log.w("GlassCastAI", "next words failed: ${it.message}"); return Result.failure(it) }
         val candidates = dev.glasscast.app.core.text.PredictionBank.parse(result.getOrNull().orEmpty())
-        if (candidates.isNotEmpty()) synchronized(nextCache) { nextCache[textBefore] = candidates }
+        if (candidates.isNotEmpty() && avoid.isEmpty()) synchronized(nextCache) { nextCache[textBefore] = candidates }
         return Result.success(candidates)
     }
 
@@ -60,7 +61,8 @@ class AiVariants(private val provider: AiProvider) {
             "no quotes, no explanations."
         // Static (cacheable by the provider); the text goes in the user message.
         const val NEXT_PROMPT = "You are a mobile keyboard's next-words predictor. Given the text before the cursor, " +
-            "output 7 likely continuations of 2 to 4 words each, most likely first, one per line. Each line must start " +
+            "output 7 likely continuations, most likely first, one per line. Each carries on to the natural end of the " +
+            "current sentence (usually 3 to 12 words, with its closing punctuation). Each line must start " +
             "with a different first word. If the text ends mid-word, the first word of every line must be that word " +
             "completed (the whole word, not just the missing letters). Same language as the text (Polish or English), " +
             "proper diacritics, the user's tone. No numbering, quotes, or explanations."

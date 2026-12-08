@@ -18,7 +18,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.draw.alpha
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.runtime.DisposableEffect
@@ -116,6 +118,7 @@ internal fun KeyboardScreen(
     LaunchedEffect(cursorRevision) { lens.onCursorMoved() }
     LaunchedEffect(cursorRevision, aiConfigured) { lens.predictNext() }
     val keyFeedback = LocalKeyFeedback.current
+    SideEffect { lens.optionArrived = { keyFeedback?.step() } }
 
     val castResults = remember(castQuery, apps, clips, snippets, panelMode) {
         if (panelMode == ImePanelMode.CAST) {
@@ -406,7 +409,6 @@ internal fun KeyboardScreen(
             reprompting -> HeaderMode.REPROMPT
             lens.ladder != null -> HeaderMode.LADDER
             lens.accepting != null -> HeaderMode.ACCEPT
-            panelMode == ImePanelMode.NONE && lens.review == null && lens.phrase != null -> HeaderMode.PHRASE
             panelMode == ImePanelMode.NONE && lens.review == null && lens.lens != null -> HeaderMode.LENS
             // Mid-word the AI line wins over the strip, unless space is about to autocorrect.
             panelMode == ImePanelMode.NONE && lens.review == null && lens.prediction != null &&
@@ -563,48 +565,66 @@ internal fun KeyboardScreen(
                 }
             }
 
-            // Row 1
-            KeyRow { LetterKeys(QWERTY_ROWS[0], this) }
-            Spacer(Modifier.height(KeyRowGap))
+            // Rows 1-3. A panel can take their place (the spacebar row stays, so its gesture lives on).
+            val acceptCover = lens.accepting
+            val phraseCover = lens.phrase?.takeIf { panelMode == ImePanelMode.NONE && lens.review == null && editDraft == null }
+            Box {
+                Column(Modifier.alpha(if (acceptCover != null || phraseCover != null) 0f else 1f)) {
+                    // Row 1
+                    KeyRow { LetterKeys(QWERTY_ROWS[0], this) }
+                    Spacer(Modifier.height(KeyRowGap))
 
-            // Row 2 (inset half a key)
-            KeyRow(Modifier.padding(horizontal = 16.dp)) { LetterKeys(QWERTY_ROWS[1], this) }
-            Spacer(Modifier.height(KeyRowGap))
+                    // Row 2 (inset half a key)
+                    KeyRow(Modifier.padding(horizontal = 16.dp)) { LetterKeys(QWERTY_ROWS[1], this) }
+                    Spacer(Modifier.height(KeyRowGap))
 
-            // Row 3 (Shift + Keys + Non-destructive Drag-Select Backspace)
-            KeyRow {
-                ActionKey(
-                    modifier = Modifier.weight(1.45f).height(KeyHeight),
-                    bgColor = KeyIdle,
-                    onClick = { if (shifted || !lens.cycleCase()) shifted = !shifted },
-                ) {
-                    KeyIcon(
-                        PhosphorIcons.Regular.ArrowFatUp,
-                        "Shift",
-                        tint = if (shifted) LocalGlassTint.current.color else GlassColors.TextPrimary.copy(alpha = 0.86f),
+                    // Row 3 (Shift + Keys + Non-destructive Drag-Select Backspace)
+                    KeyRow {
+                        ActionKey(
+                            modifier = Modifier.weight(1.45f).height(KeyHeight),
+                            bgColor = KeyIdle,
+                            onClick = { if (shifted || !lens.cycleCase()) shifted = !shifted },
+                        ) {
+                            KeyIcon(
+                                PhosphorIcons.Regular.ArrowFatUp,
+                                "Shift",
+                                tint = if (shifted) LocalGlassTint.current.color else GlassColors.TextPrimary.copy(alpha = 0.86f),
+                            )
+                        }
+
+                        LetterKeys(QWERTY_ROWS[2], this)
+
+                        BackspaceSelectKey(
+                            modifier = Modifier.weight(1.45f).height(KeyHeight),
+                            enableWordSelect = !isInternalTypingActive(),
+                            onTap = ::handleBackspaceTap,
+                            onBeginSelect = {
+                                spaceStatusLabel = "DELETE"
+                                onBeginWordSelection()
+                            },
+                            onUpdateSelect = onUpdateWordSelection,
+                            onEndSelect = { delete ->
+                                spaceStatusLabel = null
+                                onEndWordSelection()
+                                if (delete) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onBackspace()
+                                }
+                            },
+                        )
+                    }
+                }
+                when {
+                    acceptCover != null -> AcceptPanel(acceptCover, Modifier.matchParentSize())
+                    phraseCover != null -> PhrasePanel(
+                        phraseCover,
+                        onPick = lens::pickPhrase,
+                        onDelete = ::handleBackspaceTap,
+                        onAi = { selectTab(ImePanelMode.AI) },
+                        onKeys = lens::dismissLens,
+                        modifier = Modifier.matchParentSize(),
                     )
                 }
-
-                LetterKeys(QWERTY_ROWS[2], this)
-
-                BackspaceSelectKey(
-                    modifier = Modifier.weight(1.45f).height(KeyHeight),
-                    enableWordSelect = !isInternalTypingActive(),
-                    onTap = ::handleBackspaceTap,
-                    onBeginSelect = {
-                        spaceStatusLabel = "DELETE"
-                        onBeginWordSelection()
-                    },
-                    onUpdateSelect = onUpdateWordSelection,
-                    onEndSelect = { delete ->
-                        spaceStatusLabel = null
-                        onEndWordSelection()
-                        if (delete) {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onBackspace()
-                        }
-                    },
-                )
             }
             Spacer(Modifier.height(KeyRowGap))
 
@@ -668,6 +688,8 @@ internal fun KeyboardScreen(
                     onLadderStart = { anchor -> if (panelMode == ImePanelMode.NONE) lens.beginLadder(anchor) else 0 },
                     onLadderStep = lens::stepLadder,
                     onLadderEnd = { apply -> lens.endLadder(apply) { selectTab(ImePanelMode.AI) } },
+                    isAccepting = { lens.accepting != null },
+                    onAcceptCycle = lens::cycleAccept,
                 )
                 val dotSpec = remember { KeyGestureMap.specFor(".", false) }
                 GestureKeyCap(

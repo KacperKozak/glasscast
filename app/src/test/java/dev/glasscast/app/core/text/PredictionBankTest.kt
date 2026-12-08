@@ -62,4 +62,13 @@ class PredictionBankTest {
             PredictionBank.parse("1. tam u Ciebie?\n- się masz?\n\n\"tam u Ciebie?\""),
         )
     }
+
+    @Test
+    fun slidingWindowStillMatches() {
+        val head = "x".repeat(200) + " Napisałem już wszystko, co trzeba, i teraz tylko czekam na odpowiedź od nich. Jak "
+        val long = PredictionBank(head, listOf(listOf("tam", "u", "Ciebie?")))
+        // Window slid by 5 characters while the user typed "tam u".
+        assertEquals(listOf(listOf("Ciebie?")), long.resolve(head.drop(5) + "tam u C"))
+        assertTrue(long.resolve("Jak ").isEmpty())
+    }
 }

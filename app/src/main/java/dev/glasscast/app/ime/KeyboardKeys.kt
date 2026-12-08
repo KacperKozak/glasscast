@@ -451,6 +451,9 @@ internal fun SpacebarGestureKey(
     onLadderStart: (anchorInRoot: Offset) -> Int = { 0 },
     onLadderStep: (Int) -> Unit = {},
     onLadderEnd: (apply: Boolean) -> Unit = {},
+    /** True while a drag right is taking predicted words: up / down then flick through options. */
+    isAccepting: () -> Boolean = { false },
+    onAcceptCycle: (dir: Int) -> Boolean = { false },
 ) {
     val haptic = LocalHapticFeedback.current
     val keyFeedback = LocalKeyFeedback.current
@@ -463,6 +466,8 @@ internal fun SpacebarGestureKey(
     val ladderStep by rememberUpdatedState(onLadderStep)
     val ladderEnd by rememberUpdatedState(onLadderEnd)
     val undoTap by rememberUpdatedState(onUndoTapForSelect)
+    val accepting by rememberUpdatedState(isAccepting)
+    val acceptCycle by rememberUpdatedState(onAcceptCycle)
 
     val dragThresholdPx = with(density) { 14.dp.toPx() }
     val charStepPx = with(density) { 12.dp.toPx() }
@@ -471,6 +476,8 @@ internal fun SpacebarGestureKey(
     val pitchPx = with(density) { RungPitch.toPx() }
     // Leaving a horizontal cursor / select drag for the ladder needs a clearer upward move.
     val upFromDragPx = with(density) { 30.dp.toPx() }
+    // One option per this much finger travel up / down while accepting predicted words.
+    val cyclePitchPx = with(density) { 34.dp.toPx() }
 
     Box(
         modifier = modifier
@@ -492,6 +499,7 @@ internal fun SpacebarGestureKey(
                     var ladderAnchorY = 0f
                     var ladderStepNow = 0
                     var cursorAccum = 0f
+                    var cycleAnchorY = Float.NaN
                     var lastWordSteps = 0
 
                     val holdJob = scope.launch {
@@ -528,7 +536,17 @@ internal fun SpacebarGestureKey(
                         totalDx += dx
                         totalDy += change.position.y - change.previousPosition.y
 
-                        if (enableCursorGestures && !ladderMode) {
+                        if (cursorMode && accepting()) {
+                            // Taking predicted words: up / down flicks through other ways to go on.
+                            if (cycleAnchorY.isNaN()) cycleAnchorY = change.position.y
+                            val rise = cycleAnchorY - change.position.y
+                            if (abs(rise) >= cyclePitchPx) {
+                                val dir = if (rise > 0) 1 else -1
+                                cycleAnchorY -= dir * cyclePitchPx
+                                cursorAccum = 0f
+                                if (acceptCycle(dir)) keyFeedback?.step()
+                            }
+                        } else if (enableCursorGestures && !ladderMode) {
                             val idle = !selectionMode && !cursorMode
                             if (idle && -totalDy >= deadPx && -totalDy > abs(totalDx)) {
                                 // Flick up from rest: the anchor is the touch-down point.
@@ -571,7 +589,9 @@ internal fun SpacebarGestureKey(
                         }
 
                         if (cursorMode) {
-                            cursorAccum += dx
+                            // While choosing an option, a mostly vertical move must not take words too.
+                            val dy = change.position.y - change.previousPosition.y
+                            if (!accepting() || abs(dx) >= abs(dy)) cursorAccum += dx
                             val steps = (cursorAccum / charStepPx).toInt()
                             if (steps != 0) {
                                 cursorAccum -= steps * charStepPx
