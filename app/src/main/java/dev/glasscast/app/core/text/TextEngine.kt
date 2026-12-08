@@ -125,8 +125,11 @@ class TextEngine(private val lexicon: Lexicon, val user: UserWords = InMemoryUse
         val others = candidates.toList()
         val typedSlot = Suggestion(typed, Suggestion.Kind.TYPED)
         fun other(i: Int) = others.getOrNull(i)?.let { Suggestion(it, Suggestion.Kind.OTHER) }
+        // The user just undid this fix on space: never autocorrect it again, but keep offering it.
+        val undone = if (auto == null) lexicon.fixes(typed, limit = 1).firstOrNull()?.word?.takeIf { user.isRejected(typed, it) } else null
         return when {
             auto != null -> listOf(typedSlot, Suggestion(auto, Suggestion.Kind.AUTO), other(0))
+            undone != null -> listOf(typedSlot, Suggestion(undone, Suggestion.Kind.OTHER), others.firstOrNull { it != undone }?.let { Suggestion(it, Suggestion.Kind.OTHER) })
             // Typed a rare "word" that is really the start of a common one ("th" → the): lead with it.
             suspect || (pool.maxOfOrNull { it.score } ?: -99f) > (lexicon.score(typed) ?: -99f) + 1.5f ->
                 listOf(typedSlot, other(0), other(1))

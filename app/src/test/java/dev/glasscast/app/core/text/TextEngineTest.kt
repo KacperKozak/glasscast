@@ -66,4 +66,14 @@ class TextEngineTest {
         assertNull(e.confidentFix("zeby", false))
         assertTrue(e.user.isKnown("zeby"))
     }
+
+    @Test
+    fun undoneFixStaysOfferedButNotAuto() {
+        val e = TextEngine(Lexicon.fromScores(mapOf("była" to -3f, "byłam" to -4f)))
+        e.user.reject("byla", "była")
+        assertEquals(null, e.confidentFix("byla", sentenceStart = false))
+        val strip = e.suggest("byla", sentenceStart = false)
+        assertEquals("była", strip[1]?.word)
+        assertEquals(Suggestion.Kind.OTHER, strip[1]?.kind)
+    }
 }

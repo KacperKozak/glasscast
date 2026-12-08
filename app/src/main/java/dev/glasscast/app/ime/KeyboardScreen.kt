@@ -630,6 +630,7 @@ internal fun KeyboardScreen(
                         lens.prediction != null -> "→ " + lens.prediction!!.words.take(3).joinToString(" ")
                         lens.suggestions?.slots?.getOrNull(1) != null -> "→ " + lens.suggestions!!.slots[1]!!.word
                         lens.typoCount > 0 -> "↑ FIX"
+                        lens.aiError != null && aiConfigured -> lens.aiError!!
                         else -> ""
                     },
                     enableCursorGestures = !isInternalTypingActive(),

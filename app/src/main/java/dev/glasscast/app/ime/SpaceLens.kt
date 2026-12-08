@@ -60,6 +60,7 @@ import kotlinx.coroutines.withContext
 private const val PREDICT_WINDOW = 300
 /** Spacebar cursor steps (12dp each) per accepted word. */
 private const val ACCEPT_STEP = 3
+private const val AI_BACKOFF_MS = 30_000L
 
 /** Vertical distance per ladder rung, and the dead zone before the first one. */
 internal val RungPitch = 30.dp
@@ -143,6 +144,10 @@ internal class SpaceLensController(
     var accepting by mutableStateOf<AcceptDrag?>(null); private set
 
     private var lastAuto: AutoFix? = null
+    /** Why AI predictions are off right now (shown on the spacebar), null when they work. */
+    var aiError by mutableStateOf<String?>(null); private set
+    private var aiBackoffUntil = 0L
+    @Volatile private var predictInFlight = false
     private var lastTypingAt = 0L
     private var aiJob: Job? = null
     private var ladderTypos: List<Typo> = emptyList()
@@ -190,6 +195,8 @@ internal class SpaceLensController(
         if (snap.hasSelection || !snap.beforeCursor.endsWith(tail)) return false
         editor.apply(snap, listOf(TextEdit(snap.cursor - tail.length, snap.cursor, auto.typed)))
         engine.value?.user?.reject(auto.typed, auto.fixed)
+        // Back at the end of the word: show its strip again.
+        lastTypingAt = System.currentTimeMillis()
         return true
     }
 
@@ -322,8 +329,35 @@ internal class SpaceLensController(
         prediction = null
         aiVariants.cachedNext(before)?.let { prediction = validPrediction(before, it); return }
         delay(450)
-        if (System.currentTimeMillis() - lastTypingAt > 4000) return
-        prediction = validPrediction(before, aiVariants.nextWords(before))
+        val now = System.currentTimeMillis()
+        if (now - lastTypingAt > 4000 || now < aiBackoffUntil) return
+        // One request at a time, outside this (restartable) effect: a keystroke must not throw the answer away.
+        if (predictInFlight) return
+        predictInFlight = true
+        scope.launch {
+            val result = try { aiVariants.nextWords(before) } finally { predictInFlight = false }
+            result
+                .onSuccess { aiError = null }
+                .onFailure { err ->
+                    aiError = aiErrorLabel(err.message)
+                    aiBackoffUntil = System.currentTimeMillis() + AI_BACKOFF_MS
+                }
+            if (result.isFailure || accepting != null) return@launch
+            val now = editor.snapshot(before = PREDICT_WINDOW, after = 40)
+            if (now?.beforeCursor == before && !now.hasSelection) {
+                prediction = validPrediction(before, result.getOrDefault(emptyList()))
+            } else {
+                predictNext() // The text moved on while waiting: ask again for where it is now.
+            }
+        }
+    }
+
+    private fun aiErrorLabel(message: String?): String = when {
+        message == null -> "AI UNAVAILABLE"
+        "402" in message || "credit" in message.lowercase() -> "AI · NO CREDITS"
+        "401" in message || "403" in message || "API key" in message -> "AI · CHECK KEY"
+        "429" in message -> "AI · RATE LIMITED"
+        else -> "AI · OFFLINE"
     }
 
     private fun validPrediction(before: String, words: List<String>): Prediction? {
@@ -343,7 +377,12 @@ internal class SpaceLensController(
     /** Words a drag right would accept now: AI prediction, else the strip's center word. */
     private fun acceptableWords(before: String): List<String>? {
         prediction?.takeIf { it.textBefore == before }?.let { return it.words }
-        val center = suggestions?.slots?.getOrNull(1) ?: return null
+        val e = engine.value ?: return null
+        val span = e.words(before).lastOrNull()?.takeIf { it.end == before.length } ?: return null
+        // The strip may be gone (time window, a revert, a tap back into the field): work it out now.
+        val slots = suggestions?.takeIf { it.span.word == span.word }?.slots
+            ?: e.suggest(span.word, e.isSentenceStart(before, span.start))
+        val center = slots.getOrNull(1) ?: return null
         return listOf(center.word)
     }
 

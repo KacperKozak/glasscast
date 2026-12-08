@@ -38,18 +38,20 @@ class AiVariants(private val provider: AiProvider) {
      * Likely next words after [textBefore] (the text up to the cursor). When it ends mid-word,
      * the first returned word is that word completed. Empty when the provider has no idea.
      */
-    suspend fun nextWords(textBefore: String): List<String> {
-        cachedNext(textBefore)?.let { return it }
+    suspend fun nextWords(textBefore: String): Result<List<String>> {
+        cachedNext(textBefore)?.let { return Result.success(it) }
         val midWord = textBefore.lastOrNull()?.isLetter() == true
         val input = "Text so far: «$textBefore»\nEnds mid-word: ${if (midWord) "yes" else "no"}"
-        val words = provider.transform(NEXT_PROMPT, input).getOrNull().orEmpty()
+        val result = provider.transform(NEXT_PROMPT, input)
+        result.exceptionOrNull()?.let { android.util.Log.w("GlassCastAI", "next words failed: ${it.message}"); return Result.failure(it) }
+        val words = result.getOrNull().orEmpty()
             .lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
             .trim().trim('«', '»', '"', '“', '”')
             .split(Regex("\\s+"))
             .filter { it.isNotEmpty() }
             .take(6)
         if (words.isNotEmpty()) synchronized(nextCache) { nextCache[textBefore] = words }
-        return words
+        return Result.success(words)
     }
 
     private companion object {
