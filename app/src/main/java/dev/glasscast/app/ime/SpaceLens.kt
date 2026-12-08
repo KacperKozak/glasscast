@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.text.AnnotatedString
@@ -58,12 +59,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 
 /** Text before the cursor the AI sees for next-word prediction. */
 private const val PREDICT_WINDOW = 300
-/** Spacebar cursor steps (12dp each) per accepted word. */
-private const val ACCEPT_STEP = 3
-private const val ACCEPT_STEP_F = 3f
+/** Rows of endings the aim panel shows (likeliest at the bottom, by the thumb). */
+internal const val AIM_ROWS = 6
+/** Rows are ~26dp apart on screen; the thumb travels ~33dp per row. */
+private const val AIM_GAIN_Y = 0.78f
 private const val PREFETCH_PAUSE_MS = 250L
 private const val AI_BACKOFF_MS = 30_000L
 private const val CASE_AFTER_TYPING_MS = 1200L
@@ -124,32 +127,33 @@ internal data class ReviewState(val snapshot: EditorSnapshot, val from: Int, val
 /** AI guess at the end of the text: [words] to accept by dragging right, [alts] other openings. */
 internal data class Prediction(val textBefore: String, val words: List<String>, val alts: List<List<String>> = emptyList())
 
+/**
+ * Spacebar drag right taking predicted words, aimed like the folder chain on Home: the endings in
+ * [rows] are laid out once and never move; the finger points at a block, and everything up to it
+ * on [row] is in the field.
+ */
 internal data class AcceptDrag(
     /** Absolute editor offset where the half-typed word (or the insertion) starts. */
     val start: Int,
     val partial: String,
-    val words: List<String>,
-    val accepted: Int,
-    val steps: Int,
+    /** Text before the cursor when the drag began (what the endings continue). */
+    val before: String,
+    /** Endings shown as fixed rows, likeliest first. New ones only ever fill empty slots. */
+    val rows: List<List<String>>,
+    val row: Int = 0,
+    /** Words of [row] in the field (0 = none, the half-typed word stays as typed). */
+    val accepted: Int = 0,
     /** Length of the text currently in the editor from [start] (partial or accepted words). */
     val length: Int,
-    /** Text before [start], shown for context while choosing. */
-    val context: String = "",
-    /** Ways to go on after [optionsAt] accepted words, flicked through with ↑ / ↓ ([index] is shown). */
-    val options: List<List<String>> = emptyList(),
-    val optionsAt: Int = -1,
-    val index: Int = 0,
-    /** Asking the AI for more ways to go on. */
+    /** Asking the AI for more endings to fill empty rows. */
     val loading: Boolean = false,
 ) {
-    val rest: List<String> get() = words.drop(accepted)
-    /** Ways to go on other than the shown one, next first (only once ↑ was used at this point). */
-    val upcoming: List<List<String>> get() = if (optionsAt == accepted) options.drop(index + 1) else emptyList()
-    val previous: List<String>? get() = if (optionsAt == accepted) options.getOrNull(index - 1) else null
-    /** How far the finger is toward taking the next word (0..1). */
-    val progress: Float get() = if (accepted == 0) steps / ACCEPT_STEP_F else ((steps - 1) % ACCEPT_STEP) / ACCEPT_STEP_F
+    val words: List<String> get() = rows[row]
+}
 
-    fun withOption(i: Int) = copy(index = i, words = words.take(accepted) + options[i])
+/** Where the aim panel's blocks are, in root px: (row, n) is the block that leaves n words taken (0 = start dot). */
+internal class AimLayout {
+    val blocks = HashMap<Pair<Int, Int>, Rect>()
 }
 
 internal data class WordSuggestions(val snapshot: EditorSnapshot, val span: WordSpan, val slots: List<Suggestion?>)
@@ -180,6 +184,9 @@ internal class SpaceLensController(
     var prediction by mutableStateOf<Prediction?>(null); private set
     /** Spacebar drag right in progress: words accepted so far. */
     var accepting by mutableStateOf<AcceptDrag?>(null); private set
+    /** Where the finger aims in the panel (root px), drawn as a dot. */
+    var aimPoint by mutableStateOf<Offset?>(null); private set
+    val aimLayout = AimLayout()
 
     private var lastAuto: AutoFix? = null
     /** Why AI predictions are off right now (shown on the spacebar), null when they work. */
@@ -513,106 +520,100 @@ internal class SpaceLensController(
     }
 
     /**
-     * Spacebar cursor drag. At the end of the text, moving right accepts predicted words one by
-     * one (moving back undoes them). Returns -1 when not handled (normal cursor move), 1 when
-     * the accepted word count changed, 0 otherwise.
+     * Spacebar drag right at the end of the text: lay out the known endings as fixed rows and start
+     * aiming. False when there is nothing to take here (the drag moves the cursor instead).
      */
-    fun dragAccept(steps: Int): Int {
-        val a = accepting ?: run {
-            if (steps <= 0) return -1
-            val snap = editor.snapshot(before = PREDICT_WINDOW, after = 40) ?: return -1
-            if (snap.hasSelection || snap.text.substring(snap.cursor).isNotBlank()) return -1
-            val before = snap.beforeCursor
-            val words = acceptableWords(before) ?: return -1
-            val partial = trailingWord(before).orEmpty()
-            AcceptDrag(
-                snap.base + snap.cursor - partial.length, partial, words, 0, 0, partial.length,
-                context = before.dropLast(partial.length).takeLast(80),
-                options = rankOptions(words, known(before)),
-                optionsAt = 0,
-            ).also { schedulePrefetch(0) }
-        }
-        val total = (a.steps + steps).coerceIn(0, a.words.size * ACCEPT_STEP)
-        val accepted = (total + ACCEPT_STEP - 1) / ACCEPT_STEP
-        if (accepted == a.accepted) {
-            accepting = a.copy(steps = total)
-            return 0
-        }
-        val text = if (accepted == 0) a.partial else a.words.take(accepted).joinToString(" ") + " "
-        val snap = editor.snapshot(before = PREDICT_WINDOW, after = 0) ?: return 0
-        val rel = a.start - snap.base
-        if (rel < 0 || rel + a.length > snap.text.length) return 0
-        editor.apply(snap, listOf(TextEdit(rel, rel + a.length, text)))
-        // Other ways to go on from here, known before the finger even goes up.
-        val nowBefore = snap.text.substring(0, rel) + text
-        val rest = a.words.drop(accepted)
-        val options = rankOptions(rest, known(nowBefore))
-        accepting = a.copy(steps = total, accepted = accepted, length = text.length, options = options, optionsAt = accepted, index = 0)
-        lastTypingAt = System.currentTimeMillis()
-        schedulePrefetch(accepted)
-        return 1
+    fun beginAccept(): Boolean {
+        if (accepting != null) return true
+        val snap = editor.snapshot(before = PREDICT_WINDOW, after = 40) ?: return false
+        if (snap.hasSelection || snap.text.substring(snap.cursor).isNotBlank()) return false
+        val before = snap.beforeCursor
+        val words = acceptableWords(before) ?: return false
+        val partial = trailingWord(before).orEmpty()
+        aimLayout.blocks.clear()
+        aimPoint = null
+        accepting = AcceptDrag(
+            start = snap.base + snap.cursor - partial.length,
+            partial = partial,
+            before = before,
+            rows = aimRows(words, known(before)),
+            length = partial.length,
+        )
+        schedulePrefetch()
+        return true
     }
 
-    /** Current option first, then ones that change the next word, then deeper variants. */
-    private fun rankOptions(current: List<String>, known: List<List<String>>): List<List<String>> {
-        val others = known.filter { it.isNotEmpty() && optionKey(it) != optionKey(current) }
-        val head = current.firstOrNull()?.let(::foldWord)
-        val newNext = others.filter { foldWord(it.first()) != head }.distinctBy { foldWord(it.first()) }
-        return (listOf(current) + newNext + others).distinctBy(::optionKey)
+    /**
+     * Finger moved by [offset] px since aiming began. The offset is mapped 1:1 onto the panel from
+     * the start dot of the bottom row: nearest row, then the last block whose left edge it passed.
+     * Returns true when the aimed block changed.
+     */
+    fun aimAccept(offset: Offset): Boolean {
+        val a = accepting ?: return false
+        val origin = aimLayout.blocks[0 to 0]?.center ?: return false
+        val p = Offset(origin.x + offset.x, origin.y + offset.y * AIM_GAIN_Y)
+        aimPoint = p
+        var row = a.row
+        var best = Float.MAX_VALUE
+        for (r in a.rows.indices) {
+            val dot = aimLayout.blocks[r to 0] ?: continue
+            val d = abs(dot.center.y - p.y)
+            if (d < best) { best = d; row = r }
+        }
+        var n = 0
+        for (i in 1..a.rows[row].size) {
+            val block = aimLayout.blocks[row to i] ?: break // past what fits on the row
+            if (p.x >= block.left) n = i
+        }
+        if (row == a.row && n == a.accepted) return false
+        return setAim(a, row, n)
+    }
+
+    private fun setAim(a: AcceptDrag, row: Int, n: Int): Boolean {
+        val text = if (n == 0) a.partial else a.rows[row].take(n).joinToString(" ") + " "
+        val snap = editor.snapshot(before = PREDICT_WINDOW, after = 0) ?: return false
+        val rel = a.start - snap.base
+        if (rel < 0 || rel + a.length > snap.text.length) return false
+        // Rows that share the taken words leave the field alone.
+        if (snap.text.substring(rel, rel + a.length) != text) editor.apply(snap, listOf(TextEdit(rel, rel + a.length, text)))
+        accepting = a.copy(row = row, accepted = n, length = text.length)
+        lastTypingAt = System.currentTimeMillis()
+        return true
+    }
+
+    /** Shown endings first, the rest after; endings that start alike sit next to each other. */
+    private fun aimRows(current: List<String>, known: List<List<String>>): List<List<String>> {
+        val all = (listOf(current) + known.filter { it.isNotEmpty() }).distinctBy(::optionKey)
+        val groups = all.map { foldWord(it.first()) }.distinct()
+        return all.sortedBy { groups.indexOf(foldWord(it.first())) }.take(AIM_ROWS)
     }
 
     private var prefetchJob: Job? = null
 
-    /** A pause mid-drag where nothing else is known: quietly ask for more, so ↑ has somewhere to go. */
-    private fun schedulePrefetch(at: Int) {
+    /** A short pause with empty rows: quietly ask for more endings to fill them (nothing shown moves). */
+    private fun schedulePrefetch() {
         prefetchJob?.cancel()
         prefetchJob = scope.launch {
             delay(PREFETCH_PAUSE_MS)
             val a = accepting ?: return@launch
-            if (a.accepted == at && a.optionsAt == at && a.options.size <= 2 && !a.loading) requestMoreOptions()
-        }
-    }
-
-    /**
-     * Finger moved up (+1) or down (-1) mid-accept: show the next / previous way the text could
-     * go on from the words accepted so far. Past the last known one, asks the AI for more.
-     * Returns true when the shown option changed.
-     */
-    fun cycleAccept(dir: Int): Boolean {
-        var a = accepting ?: return false
-        if (a.optionsAt != a.accepted) {
-            val before = editor.snapshot(before = PREDICT_WINDOW, after = 0)?.beforeCursor ?: return false
-            a = a.copy(options = (listOf(a.rest) + known(before)).distinctBy(::optionKey), optionsAt = a.accepted, index = 0)
-        }
-        val target = a.index + dir
-        return when {
-            target < 0 -> { accepting = a; false }
-            target < a.options.size -> { accepting = a.withOption(target); true }
-            else -> {
-                // Never wait under the finger: stay on the last one, more show up above when they land.
-                accepting = a
-                requestMoreOptions()
-                false
-            }
+            if (a.rows.size < AIM_ROWS && !a.loading) requestMoreRows()
         }
     }
 
     private fun optionKey(words: List<String>) = words.joinToString(" ") { foldWord(it) }
 
-    /** More ways to go on from the accept point, told what was already offered. */
-    private fun requestMoreOptions() {
+    private fun requestMoreRows() {
         val a = accepting ?: return
         if (a.loading || predictInFlight || !aiEnabled || editor.incognito) return
         if (System.currentTimeMillis() < aiBackoffUntil) return
-        val before = editor.snapshot(before = PREDICT_WINDOW, after = 0)?.beforeCursor ?: return
-        val avoid = a.options.filter { it.isNotEmpty() }.map { it.joinToString(" ") }
+        val avoid = a.rows.map { it.joinToString(" ") }
         predictInFlight = true
         predictLoading = true
         lastRequestAt = System.currentTimeMillis()
         accepting = a.copy(loading = true)
         val askedIn = session
         scope.launch {
-            val result = try { aiVariants.nextWords(before, avoid) } finally {
+            val result = try { aiVariants.nextWords(a.before, avoid) } finally {
                 predictInFlight = false
                 predictLoading = false
             }
@@ -622,26 +623,27 @@ internal class SpaceLensController(
                     aiError = aiErrorLabel(err.message)
                     aiBackoffUntil = System.currentTimeMillis() + AI_BACKOFF_MS
                 }
+            val got = result.getOrNull().orEmpty()
+            if (got.isNotEmpty()) addBank(PredictionBank(PredictionBank.anchorOf(a.before), got))
             val now = accepting ?: return@launch
-            val samePlace = askedIn == session && now.start == a.start && now.accepted == a.optionsAt && now.optionsAt == a.optionsAt
-            if (!samePlace) {
+            if (askedIn != session || now.start != a.start) {
                 if (now.loading) accepting = now.copy(loading = false)
                 return@launch
             }
-            val got = result.getOrNull().orEmpty()
-            if (got.isNotEmpty()) addBank(PredictionBank(PredictionBank.anchorOf(before), got))
-            val merged = (now.options + got).distinctBy(::optionKey)
-            accepting = now.copy(options = merged, loading = false)
+            val fresh = got.filter { it.isNotEmpty() }
+            accepting = now.copy(rows = (now.rows + fresh).distinctBy(::optionKey).take(AIM_ROWS), loading = false)
         }
     }
 
-    /** Finger lifted: keep what was accepted; the rest of the prediction stays for the next drag. */
+    /** Finger lifted: keep what was taken; the rest of that ending stays for the next drag. */
     fun endAccept() {
         val a = accepting ?: return
         accepting = null
+        aimPoint = null
+        prefetchJob?.cancel()
         if (a.accepted == 0) {
-            // Flicked to another option without taking a word: that one is the prediction now.
-            if (a.index > 0) editor.snapshot(before = PREDICT_WINDOW, after = 0)?.beforeCursor?.let { prediction = Prediction(it, a.words) }
+            // Aimed at another row without taking a word: that ending is the prediction now.
+            if (a.row > 0) prediction = Prediction(a.before, a.words)
             return
         }
         val first = a.words.first()
@@ -654,7 +656,10 @@ internal class SpaceLensController(
 
     /** Tap on the prediction line: accept all of it. */
     fun acceptAll() {
-        if (dragAccept(ACCEPT_STEP * 100) >= 0) endAccept()
+        if (!beginAccept()) return
+        val a = accepting ?: return
+        setAim(a, 0, a.rows[0].size)
+        endAccept()
     }
 
     fun dismissLens() {

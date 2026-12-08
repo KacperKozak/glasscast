@@ -613,7 +613,7 @@ internal fun KeyboardScreen(
                     }
                 }
                 when {
-                    acceptCover != null -> AcceptPanel(acceptCover, Modifier.matchParentSize())
+                    acceptCover != null -> AimPanel(acceptCover, lens.aimLayout, { lens.aimPoint }, Modifier.matchParentSize())
                     phraseCover != null -> PhrasePanel(
                         phraseCover,
                         onPick = lens::pickPhrase,
@@ -644,7 +644,7 @@ internal fun KeyboardScreen(
                 )
                 SpacebarGestureKey(
                     label = when {
-                        lens.accepting != null -> "← UNDO · MORE →"
+                        lens.accepting != null -> "RELEASE TO WRITE"
                         spaceStatusLabel != null -> spaceStatusLabel!!
                         editDraft != null -> if (editDraft?.step == 0) "NAME" else editDraft!!.bodyLabel.uppercase()
                         panelMode == ImePanelMode.CAST -> "CAST"
@@ -663,12 +663,7 @@ internal fun KeyboardScreen(
                     loading = lens.predictLoading,
                     modifier = Modifier.weight(4.25f).height(KeyHeight),
                     onTap = { handleKeyInput(" ") },
-                    onMoveCursorBy = { steps ->
-                        when (lens.dragAccept(steps)) {
-                            -1 -> onMoveCursorBy(steps)
-                            1 -> keyFeedback?.step()
-                        }
-                    },
+                    onMoveCursorBy = onMoveCursorBy,
                     onBeginSelect = {
                         spaceStatusLabel = "SELECT"
                         onBeginWordSelection()
@@ -686,8 +681,8 @@ internal fun KeyboardScreen(
                     onLadderStart = { anchor -> if (panelMode == ImePanelMode.NONE) lens.beginLadder(anchor) else 0 },
                     onLadderStep = lens::stepLadder,
                     onLadderEnd = { apply -> lens.endLadder(apply) { selectTab(ImePanelMode.AI) } },
-                    isAccepting = { lens.accepting != null },
-                    onAcceptCycle = lens::cycleAccept,
+                    onAcceptBegin = lens::beginAccept,
+                    onAim = lens::aimAccept,
                 )
                 val dotSpec = remember { KeyGestureMap.specFor(".", false) }
                 GestureKeyCap(
