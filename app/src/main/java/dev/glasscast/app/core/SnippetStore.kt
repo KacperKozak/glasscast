@@ -49,23 +49,23 @@ class SnippetStore(context: Context) {
     fun expand(keyword: String): String? =
         _snippets.value.firstOrNull { it.keyword.equals(keyword, ignoreCase = true) }?.content()
 
-    /** Adds a snippet ([id] == null) or updates one. The keyword follows the title unless it already exists. */
-    fun upsert(id: String?, title: String, text: String) {
+    /** Adds a snippet ([id] == null) or updates one. A blank [keyword] is made from the title. */
+    fun upsert(id: String?, title: String, keyword: String, text: String) {
         val current = _snippets.value
         val existing = id?.let { key -> current.firstOrNull { it.id == key } }
+        val others = if (existing == null) current else current - existing
+        val key = uniqueKeyword(keyword.trim().ifEmpty { defaultKeyword(title) }, others)
         val updated = if (existing == null) {
-            current + Snippet(UUID.randomUUID().toString(), uniqueKeyword(title, current), title, text)
+            current + Snippet(UUID.randomUUID().toString(), key, title, text)
         } else {
-            val keyword = if (existing.title == title) existing.keyword else uniqueKeyword(title, current - existing)
-            current.map { if (it.id == existing.id) it.copy(keyword = keyword, title = title, text = text) else it }
+            current.map { if (it.id == existing.id) it.copy(keyword = key, title = title, text = text) else it }
         }
         save(updated)
     }
 
     fun delete(id: String) = save(_snippets.value.filterNot { it.id == id })
 
-    private fun uniqueKeyword(title: String, others: List<Snippet>): String {
-        val base = ";" + title.lowercase().filter { it.isLetterOrDigit() }.ifEmpty { "snip" }.take(16)
+    private fun uniqueKeyword(base: String, others: List<Snippet>): String {
         var keyword = base
         var n = 2
         while (others.any { it.keyword.equals(keyword, ignoreCase = true) }) keyword = base + n++
@@ -78,7 +78,9 @@ class SnippetStore(context: Context) {
             val array = JSONArray(raw)
             (0 until array.length()).map { i ->
                 val o = array.getJSONObject(i)
-                Snippet(o.getString("id"), o.getString("keyword"), o.getString("title"), o.getString("text"))
+                val s = Snippet(o.getString("id"), o.getString("keyword"), o.getString("title"), o.getString("text"))
+                // Keywords used to get a ";" put in front of the title; user snippets get what they named them.
+                if (s.id !in DEFAULT_IDS && s.keyword == ";" + defaultKeyword(s.title)) s.copy(keyword = defaultKeyword(s.title)) else s
             }
         }.getOrDefault(defaultSnippets)
     }
@@ -92,7 +94,25 @@ class SnippetStore(context: Context) {
         prefs.edit().putString(KEY, array.toString()).apply()
     }
 
-    private companion object {
-        const val KEY = "snippets"
+    companion object {
+        private const val KEY = "snippets"
+        private val DEFAULT_IDS = setOf("date", "now", "shrug", "check", "pl")
+
+        fun defaultKeyword(title: String): String =
+            title.lowercase().filter { it.isLetterOrDigit() }.ifEmpty { "snip" }.take(16)
+
+        /**
+         * The snippet whose keyword was just typed (the text before the cursor ends with it, and it
+         * starts a word), longest keyword first. Returns it with the keyword's start in [before].
+         */
+        fun match(before: String, snippets: List<Snippet>): Pair<Snippet, Int>? =
+            snippets
+                .filter { it.keyword.isNotBlank() && before.endsWith(it.keyword, ignoreCase = true) }
+                .sortedByDescending { it.keyword.length }
+                .firstNotNullOfOrNull { s ->
+                    val start = before.length - s.keyword.length
+                    val prev = before.getOrNull(start - 1)
+                    if (prev == null || !prev.isLetterOrDigit()) s to start else null
+                }
     }
 }

@@ -141,6 +141,21 @@ internal fun KeyboardScreen(
         return editDraft != null || panelMode == ImePanelMode.CAST || (panelMode == ImePanelMode.AI && aiDiffSession?.repromptMode == true)
     }
 
+    /** Like Raycast: the moment a snippet's keyword is typed (starting a word), it becomes the snippet. */
+    fun expandSnippet(): Boolean {
+        if (snippets.isEmpty()) return false
+        val longest = snippets.maxOf { it.keyword.length }
+        val snap = editor.snapshot(before = longest + 1, after = 0) ?: return false
+        if (snap.hasSelection) return false
+        val before = snap.beforeCursor
+        val (snippet, start) = SnippetStore.match(before, snippets) ?: return false
+        val text = snippet.content()
+        editor.apply(snap, listOf(TextEdit(start, snap.cursor, text)), cursorTo = start + text.length)
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        lens.onTyped()
+        return true
+    }
+
     fun handleKeyInput(char: String) {
         val diff = aiDiffSession
         val draft = editDraft
@@ -158,6 +173,7 @@ internal fun KeyboardScreen(
                     else -> false
                 }
                 if (!handled) onCommitText(char)
+                if (!handled && expandSnippet()) return
                 if (char != " ") lens.onTyped()
                 // A sentence ended and the space after it is in: the next letter starts capitalised.
                 if (handled && char in SENTENCE_END) {
@@ -287,22 +303,23 @@ internal fun KeyboardScreen(
         panelMode = mode
     }
 
-    fun startEdit(kind: EditKind, id: String?, name: String, body: String) {
+    fun startEdit(kind: EditKind, id: String?, name: String, body: String, keyword: String = "") {
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         shifted = id == null
-        editDraft = EditDraft(kind, id, name, body)
+        editDraft = EditDraft(kind, id, name, body, keyword)
     }
 
-    /** Enter / Next: name → body, then save (blank name or body just stays on that field). */
+    /** Enter / Next: name → (keyword) → body, then save (a blank field just stays put). */
     fun advanceEdit() {
         val draft = editDraft ?: return
         when {
             draft.step == 0 && draft.name.isBlank() -> Unit
-            draft.step == 0 -> editDraft = draft.copy(step = 1, confirmDelete = false)
+            draft.isKeyword && draft.keyword.isBlank() -> Unit
+            !draft.isLast -> editDraft = draft.next()
             draft.body.isBlank() -> Unit
             else -> {
                 when (draft.kind) {
-                    EditKind.SNIPPET -> snippetStore.upsert(draft.id, draft.name.trim(), draft.body)
+                    EditKind.SNIPPET -> snippetStore.upsert(draft.id, draft.name.trim(), draft.keyword, draft.body)
                     EditKind.AI -> aiActionStore.upsert(draft.id, draft.name.trim(), draft.body.trim())
                 }
                 editDraft = null
@@ -432,7 +449,7 @@ internal fun KeyboardScreen(
                 HeaderMode.EDIT -> editDraft?.let { draft ->
                     EditBar(
                         draft = draft,
-                        onSwitchField = { editDraft = draft.copy(step = 1 - draft.step, confirmDelete = false) },
+                        onSwitchField = { editDraft = draft.next() },
                         onNext = ::advanceEdit,
                         onDelete = ::deleteEdit,
                         onCancel = { editDraft = null },
@@ -515,7 +532,7 @@ internal fun KeyboardScreen(
                         onCommitText(snip.content())
                         closePanel()
                     },
-                    onEdit = { snip -> startEdit(EditKind.SNIPPET, snip.id, snip.title, snip.text) },
+                    onEdit = { snip -> startEdit(EditKind.SNIPPET, snip.id, snip.title, snip.text, snip.keyword) },
                     onNew = { startEdit(EditKind.SNIPPET, null, "", "") },
                 )
                 else -> AiPanelContent(
@@ -658,7 +675,7 @@ internal fun KeyboardScreen(
                     label = when {
                         lens.accepting != null -> "RELEASE TO WRITE"
                         spaceStatusLabel != null -> spaceStatusLabel!!
-                        editDraft != null -> if (editDraft?.step == 0) "NAME" else editDraft!!.bodyLabel.uppercase()
+                        editDraft != null -> editDraft!!.label.uppercase()
                         panelMode == ImePanelMode.CAST -> "CAST"
                         panelMode == ImePanelMode.AI && aiDiffSession?.repromptMode == true -> "RE-PROMPT"
                         lens.ladder != null -> if (lens.ladder?.step == 0) "↓ CANCEL" else "RELEASE · ↓ CANCEL"

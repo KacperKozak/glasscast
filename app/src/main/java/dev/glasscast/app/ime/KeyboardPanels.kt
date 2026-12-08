@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.sp
 import dev.glasscast.app.core.CastResult
 import dev.glasscast.app.core.ClipItem
 import dev.glasscast.app.core.Snippet
+import dev.glasscast.app.core.SnippetStore
 import dev.glasscast.app.ui.theme.GlassColors
 import dev.glasscast.app.ui.theme.LocalGlassTint
 import dev.glasscast.app.ui.theme.GlassShapes
@@ -518,14 +519,36 @@ internal data class EditDraft(
     val id: String?,
     val name: String,
     val body: String,
-    /** 0 = name, 1 = body (snippet text / AI prompt). */
+    /** Snippets only: what you type to expand it. */
+    val keyword: String = "",
+    /** Snippet: 0 = name, 1 = keyword, 2 = text. AI action: 0 = name, 1 = prompt. */
     val step: Int = 0,
     val confirmDelete: Boolean = false,
 ) {
+    val fields: Int get() = if (kind == EditKind.SNIPPET) 3 else 2
+    val isKeyword: Boolean get() = kind == EditKind.SNIPPET && step == 1
+    val isLast: Boolean get() = step == fields - 1
     val bodyLabel: String get() = if (kind == EditKind.SNIPPET) "Text" else "Prompt"
-    val current: String get() = if (step == 0) name else body
-    fun edit(transform: (String) -> String): EditDraft =
-        if (step == 0) copy(name = transform(name), confirmDelete = false) else copy(body = transform(body), confirmDelete = false)
+    val label: String get() = when {
+        step == 0 -> "Name"
+        isKeyword -> "Keyword"
+        else -> bodyLabel
+    }
+    val current: String get() = when {
+        step == 0 -> name
+        isKeyword -> keyword
+        else -> body
+    }
+    fun edit(transform: (String) -> String): EditDraft = when {
+        step == 0 -> copy(name = transform(name), confirmDelete = false)
+        isKeyword -> copy(keyword = transform(keyword).replace(" ", ""), confirmDelete = false)
+        else -> copy(body = transform(body), confirmDelete = false)
+    }
+    /** Next field; the keyword starts as the name, ready to keep or change. */
+    fun next(): EditDraft {
+        val n = copy(step = (step + 1) % fields, confirmDelete = false)
+        return if (n.isKeyword && keyword.isEmpty()) n.copy(keyword = SnippetStore.defaultKeyword(name)) else n
+    }
 }
 
 /**
@@ -569,7 +592,7 @@ internal fun EditBar(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = if (draft.step == 0) "Name" else draft.bodyLabel,
+                    text = draft.label,
                     color = accent,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -582,6 +605,7 @@ internal fun EditBar(
                 Text(
                     text = when {
                         draft.step == 0 -> "Name it…"
+                        draft.isKeyword -> "Type this to insert it"
                         draft.kind == EditKind.SNIPPET -> "Text to insert · {date} {time}"
                         else -> "What should AI do with the text?"
                     },
@@ -613,8 +637,8 @@ internal fun EditBar(
             )
         }
         BarIconButton(
-            icon = if (draft.step == 0) PhosphorIcons.Regular.ArrowRight else PhosphorIcons.Regular.Check,
-            description = if (draft.step == 0) "Next" else "Save",
+            icon = if (!draft.isLast) PhosphorIcons.Regular.ArrowRight else PhosphorIcons.Regular.Check,
+            description = if (!draft.isLast) "Next" else "Save",
             tint = accent,
             fill = accent.copy(alpha = 0.16f),
             onClick = onNext,
