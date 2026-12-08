@@ -257,6 +257,7 @@ class GlassCastImeService :
                         appearanceStore = app.appearanceStore,
                         clipboardStore = app.clipboardStore,
                         snippetStore = app.snippetStore,
+                        currencyRates = app.currencyRates,
                         aiActionStore = app.aiActionStore,
                         aiProvider = app.aiProvider,
                         aiVariants = app.aiVariants,

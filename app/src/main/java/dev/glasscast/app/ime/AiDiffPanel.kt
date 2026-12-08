@@ -274,7 +274,7 @@ private fun DiffTokens(segments: List<DiffSegment>, modifier: Modifier, onToggle
 
 /** Re-prompt takes over the tab row like Cast: field in the middle, send, ✕ on the right. */
 @Composable
-internal fun RepromptBar(input: String, loading: Boolean, onSend: () -> Unit, onClose: () -> Unit) {
+internal fun RepromptBar(input: String, sel: FieldSel, loading: Boolean, onSend: () -> Unit, onClose: () -> Unit) {
     val accent = LocalGlassTint.current.color
     Row(
         modifier = Modifier
@@ -293,18 +293,7 @@ internal fun RepromptBar(input: String, loading: Boolean, onSend: () -> Unit, on
                 .padding(start = 14.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                if (input.isEmpty()) BlinkingCaret()
-                Text(
-                    text = input.ifEmpty { "Type a tweak (e.g. more casual)…" },
-                    color = if (input.isEmpty()) GlassColors.TextSubtle else GlassColors.TextPrimary,
-                    fontSize = 14.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.StartEllipsis,
-                    modifier = Modifier.weight(1f, fill = false).padding(start = 2.dp),
-                )
-                if (input.isNotEmpty()) BlinkingCaret()
-            }
+            FieldText(input, sel, "Type a tweak (e.g. more casual)…", Modifier.weight(1f))
             Box(
                 modifier = Modifier
                     .size(32.dp)

@@ -12,6 +12,7 @@ import dev.glasscast.app.core.ai.AiVariants
 import dev.glasscast.app.core.text.TextEngineHost
 import dev.glasscast.app.core.icons.AppIconMapper
 import dev.glasscast.app.core.icons.FavoritesStore
+import dev.glasscast.app.core.CurrencyRates
 import dev.glasscast.app.core.icons.GestureSlotsStore
 import dev.glasscast.app.core.settings.AppearanceStore
 
@@ -21,6 +22,8 @@ class GlassCastApp : Application() {
     lateinit var clipboardStore: ClipboardStore
         private set
     lateinit var snippetStore: SnippetStore
+        private set
+    lateinit var currencyRates: CurrencyRates
         private set
 
     lateinit var aiSettingsStore: AiSettingsStore
@@ -49,6 +52,7 @@ class GlassCastApp : Application() {
         appRepository = AppRepository(this)
         clipboardStore = ClipboardStore(this)
         snippetStore = SnippetStore(this)
+        currencyRates = CurrencyRates(this)
         aiSettingsStore = AiSettingsStore(this)
         aiProvider = AiProvider(aiSettingsStore)
         aiVariants = AiVariants(aiProvider)

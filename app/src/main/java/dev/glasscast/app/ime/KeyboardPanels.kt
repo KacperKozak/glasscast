@@ -77,7 +77,7 @@ import dev.glasscast.app.ui.theme.LocalGlassTint
 import dev.glasscast.app.ui.theme.GlassShapes
 import dev.glasscast.app.ui.theme.tintWash
 
-internal enum class ImePanelMode { NONE, CAST, CLIPBOARD, SNIPPETS, AI }
+internal enum class ImePanelMode { NONE, CALC, CLIPBOARD, SNIPPETS, AI }
 
 /**
  * Hold / deep-drag picker as a small bubble right above the pressed key (not a full-width strip).
@@ -172,7 +172,7 @@ private data class ImeTab(val mode: ImePanelMode, val label: String)
 
 /** Type sits in the middle so going back to typing is always one thumb-tap away. */
 private val IME_TABS = listOf(
-    ImeTab(ImePanelMode.CAST, "Cast"),
+    ImeTab(ImePanelMode.CALC, "Calc"),
     ImeTab(ImePanelMode.CLIPBOARD, "Clip"),
     ImeTab(ImePanelMode.NONE, "Type"),
     ImeTab(ImePanelMode.SNIPPETS, "Snip"),
@@ -287,108 +287,6 @@ internal fun BarCloseButton(onClick: () -> Unit, description: String) {
         contentAlignment = Alignment.Center,
     ) {
         Icon(PhosphorIcons.Regular.X, description, tint = GlassColors.TextMuted, modifier = Modifier.size(17.dp))
-    }
-}
-
-/**
- * Cast takes over the tab row: a wide field in the middle (query, then results inline),
- * ✕ on the right. The keys below stay full size. Enter picks the first result.
- */
-@Composable
-internal fun CastBar(
-    query: String,
-    results: List<CastResult>,
-    onResult: (CastResult) -> Unit,
-    onClose: () -> Unit,
-) {
-    val accent = LocalGlassTint.current.color
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(ToolbarHeight)
-            .padding(horizontal = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .height(40.dp)
-                .clip(GlassShapes.Pill)
-                .background(PanelFill)
-                .padding(start = 14.dp, end = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (query.isEmpty()) {
-                BlinkingCaret()
-                Text(
-                    text = "Cast: calc, clip, snippet, app…",
-                    color = GlassColors.TextSubtle,
-                    fontSize = 14.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-            } else {
-                Text(
-                    text = query,
-                    color = accent,
-                    fontSize = 15.sp,
-                    fontFamily = FontFamily.Monospace,
-                    maxLines = 1,
-                    overflow = TextOverflow.StartEllipsis,
-                    modifier = Modifier.widthIn(max = 120.dp),
-                )
-                BlinkingCaret()
-                Spacer(Modifier.width(8.dp))
-                LazyRow(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (results.isEmpty()) {
-                        item { Text("No matches", color = GlassColors.TextSubtle, fontSize = 12.sp, maxLines = 1) }
-                    }
-                    itemsIndexed(results.take(8)) { idx, res ->
-                        CastResultChip(res, primary = idx == 0, onClick = { onResult(res) })
-                    }
-                }
-            }
-        }
-        BarCloseButton(onClose, "Close Cast")
-    }
-}
-
-@Composable
-private fun CastResultChip(result: CastResult, primary: Boolean, onClick: () -> Unit) {
-    val title = when (result) {
-        is CastResult.Calculation -> "= ${result.answer}"
-        is CastResult.SnippetMatch -> "${result.snippet.keyword} · ${result.preview}"
-        is CastResult.ClipboardMatch -> result.item.text
-        is CastResult.AppMatch -> "Open ${result.app.label}"
-        is CastResult.SystemAction -> result.title
-        is CastResult.WebSearch -> result.query
-    }
-    val accent = LocalGlassTint.current.color
-    Box(
-        modifier = Modifier
-            .height(32.dp)
-            .clip(GlassShapes.Pill)
-            .background(if (primary) accent.copy(alpha = 0.14f) else PanelFill)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = title,
-            color = if (primary) accent else GlassColors.TextPrimary,
-            fontSize = 13.sp,
-            fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Normal,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.widthIn(max = 180.dp),
-        )
     }
 }
 
@@ -559,6 +457,7 @@ internal data class EditDraft(
 @Composable
 internal fun EditBar(
     draft: EditDraft,
+    sel: FieldSel,
     onSwitchField: () -> Unit,
     onNext: () -> Unit,
     onDelete: () -> Unit,
@@ -599,33 +498,17 @@ internal fun EditBar(
                 )
             }
             Spacer(Modifier.width(8.dp))
-            val value = draft.current
-            if (value.isEmpty()) {
-                BlinkingCaret()
-                Text(
-                    text = when {
-                        draft.step == 0 -> "Name it…"
-                        draft.isKeyword -> "Type this to insert it"
-                        draft.kind == EditKind.SNIPPET -> "Text to insert · {date} {time}"
-                        else -> "What should AI do with the text?"
-                    },
-                    color = GlassColors.TextSubtle,
-                    fontSize = 14.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 2.dp),
-                )
-            } else {
-                Text(
-                    text = value,
-                    color = GlassColors.TextPrimary,
-                    fontSize = 14.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.StartEllipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                BlinkingCaret()
-            }
+            FieldText(
+                text = draft.current,
+                sel = sel,
+                placeholder = when {
+                    draft.step == 0 -> "Name it…"
+                    draft.isKeyword -> "Type this to insert it"
+                    draft.kind == EditKind.SNIPPET -> "Text to insert · {date} {time}"
+                    else -> "What should AI do with the text?"
+                },
+                modifier = Modifier.weight(1f),
+            )
         }
         if (draft.id != null) {
             BarIconButton(

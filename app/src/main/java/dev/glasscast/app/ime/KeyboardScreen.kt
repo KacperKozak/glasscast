@@ -42,9 +42,9 @@ import com.adamglin.phosphoricons.Regular
 import com.adamglin.phosphoricons.regular.ArrowFatUp
 import dev.glasscast.app.core.text.Suggestion
 import dev.glasscast.app.core.AppRepository
-import dev.glasscast.app.core.CastResult
+import dev.glasscast.app.core.CalcEngine
+import dev.glasscast.app.core.CurrencyRates
 import dev.glasscast.app.core.ClipboardStore
-import dev.glasscast.app.core.CommandEngine
 import dev.glasscast.app.core.SnippetStore
 import dev.glasscast.app.core.settings.AppearanceStore
 import dev.glasscast.app.core.ai.AiAction
@@ -64,7 +64,7 @@ private val QWERTY_ROWS = listOf(
 )
 
 
-private enum class HeaderMode { TABS, CAST, REPROMPT, EDIT, LADDER, ACCEPT, PHRASE, LENS, SUGGEST, PREDICT }
+private enum class HeaderMode { TABS, CALC, REPROMPT, EDIT, LADDER, ACCEPT, PHRASE, LENS, SUGGEST, PREDICT }
 
 private const val REVIEW_BODY = "review"
 
@@ -77,6 +77,7 @@ internal fun KeyboardScreen(
     appearanceStore: AppearanceStore,
     clipboardStore: ClipboardStore,
     snippetStore: SnippetStore,
+    currencyRates: CurrencyRates,
     aiActionStore: AiActionStore,
     aiProvider: AiProvider,
     aiVariants: AiVariants,
@@ -105,7 +106,13 @@ internal fun KeyboardScreen(
     var shifted by remember { mutableStateOf(false) }
     var numpadMode by remember { mutableStateOf(false) }
     var panelMode by remember { mutableStateOf(ImePanelMode.NONE) }
-    var castQuery by remember { mutableStateOf("") }
+    var calcInput by remember { mutableStateOf("") }
+    // Calc shows letters instead of its pad (to type a currency code); its spacebar row stays.
+    var calcLetters by remember { mutableStateOf(false) }
+    // Caret / selection of whichever internal field is active (Calc, edit bar, re-prompt).
+    var fieldSel by remember { mutableStateOf(FieldSel.at(0)) }
+    var fieldSelKey by remember { mutableStateOf<String?>(null) }
+    var fieldDrag by remember { mutableStateOf<FieldSel?>(null) }
     var aiLoading by remember { mutableStateOf(false) }
     var aiError by remember { mutableStateOf<String?>(null) }
     var aiDiffSession by remember { mutableStateOf<AiDiffSession?>(null) }
@@ -121,24 +128,88 @@ internal fun KeyboardScreen(
     LaunchedEffect(cursorRevision, aiConfigured) { lens.predictNext() }
     val keyFeedback = LocalKeyFeedback.current
 
-    val castResults = remember(castQuery, apps, clips, snippets, panelMode) {
-        if (panelMode == ImePanelMode.CAST) {
-            CommandEngine.search(
-                query = castQuery,
-                apps = apps,
-                clips = clips,
-                snippets = snippets,
-                includeApps = true,
-                includeWeb = false,
-                includeSettings = false,
-            )
-        } else {
-            emptyList()
-        }
+    val rates by currencyRates.rates.collectAsState()
+    LaunchedEffect(panelMode) { if (panelMode == ImePanelMode.CALC) currencyRates.refreshIfStale() }
+    val calcResult = remember(calcInput, rates, panelMode) {
+        if (panelMode == ImePanelMode.CALC) CalcEngine.evaluate(calcInput, rates) else null
     }
 
     fun isInternalTypingActive(): Boolean {
-        return editDraft != null || panelMode == ImePanelMode.CAST || (panelMode == ImePanelMode.AI && aiDiffSession?.repromptMode == true)
+        return editDraft != null || panelMode == ImePanelMode.CALC || (panelMode == ImePanelMode.AI && aiDiffSession?.repromptMode == true)
+    }
+
+    fun fieldKey(): String? {
+        editDraft?.let { return "edit:${it.kind}:${it.id}:${it.step}" }
+        return when {
+            panelMode == ImePanelMode.CALC -> "calc"
+            panelMode == ImePanelMode.AI && aiDiffSession?.repromptMode == true -> "reprompt"
+            else -> null
+        }
+    }
+
+    fun fieldText(): String = editDraft?.current
+        ?: if (panelMode == ImePanelMode.CALC) calcInput else aiDiffSession?.repromptInput.orEmpty()
+
+    /** Where the caret is in the active field; a field just switched to starts at its end. */
+    fun currentSel(): FieldSel {
+        val text = fieldText()
+        return if (fieldSelKey != fieldKey()) FieldSel.at(text.length) else FieldOps.clamp(text, fieldSel)
+    }
+
+    fun setSel(sel: FieldSel) {
+        fieldSelKey = fieldKey()
+        fieldSel = sel
+    }
+
+    fun fieldApply(edit: FieldEdit) {
+        val draft = editDraft
+        val diff = aiDiffSession
+        when {
+            draft != null -> editDraft = draft.edit { edit.text }
+            panelMode == ImePanelMode.CALC -> calcInput = edit.text
+            diff != null -> aiDiffSession = diff.copy(repromptInput = edit.text)
+        }
+        setSel(edit.sel)
+    }
+
+    fun fieldType(input: String) {
+        var text = input
+        // Calc chips come padded (" USD "): no double spaces, none at the start.
+        if (panelMode == ImePanelMode.CALC && editDraft == null && text.length > 1) {
+            val sel = currentSel()
+            val before = fieldText().substring(0, sel.start)
+            if (before.isEmpty() || before.endsWith(" ")) text = text.trimStart()
+            if (fieldText().substring(sel.end).startsWith(" ")) text = text.trimEnd()
+        }
+        fieldApply(FieldOps.type(fieldText(), currentSel(), text))
+    }
+
+    fun fieldBackspace() = fieldApply(FieldOps.backspace(fieldText(), currentSel()))
+
+    /** Spacebar / backspace drags inside an internal field. */
+    fun fieldMove(delta: Int) = setSel(FieldOps.move(fieldText(), currentSel(), delta))
+    fun fieldBeginSelect(): Boolean {
+        fieldDrag = currentSel()
+        return true
+    }
+    fun fieldUpdateSelect(steps: Int) {
+        val drag = fieldDrag ?: currentSel().also { fieldDrag = it }
+        setSel(FieldOps.select(fieldText(), drag.anchor, drag.focus, steps))
+    }
+
+    fun calcEquals() {
+        val r = calcResult as? CalcEngine.Result.Value ?: return
+        calcInput = r.text
+        setSel(FieldSel.at(r.text.length))
+    }
+
+    /** Enter in Calc: the result goes into the text field and typing carries on. */
+    fun insertCalcResult() {
+        val r = calcResult as? CalcEngine.Result.Value ?: return
+        onCommitText(r.text)
+        calcInput = ""
+        calcLetters = false
+        panelMode = ImePanelMode.NONE
     }
 
     /** Like Raycast: the moment a snippet's keyword is typed (starting a word), it becomes the snippet. */
@@ -160,11 +231,7 @@ internal fun KeyboardScreen(
         val diff = aiDiffSession
         val draft = editDraft
         when {
-            draft != null -> editDraft = draft.edit { it + char }
-            panelMode == ImePanelMode.CAST -> castQuery += char
-            panelMode == ImePanelMode.AI && diff != null && diff.repromptMode -> {
-                aiDiffSession = diff.copy(repromptInput = diff.repromptInput + char)
-            }
+            draft != null || panelMode == ImePanelMode.CALC || panelMode == ImePanelMode.AI && diff != null && diff.repromptMode -> fieldType(char)
             else -> {
                 val handled = when {
                     char == " " -> lens.onSpace()
@@ -189,45 +256,11 @@ internal fun KeyboardScreen(
         val diff = aiDiffSession
         val draft = editDraft
         when {
-            draft != null -> editDraft = draft.edit { it.dropLast(1) }
-            panelMode == ImePanelMode.CAST -> {
-                if (castQuery.isNotEmpty()) castQuery = castQuery.dropLast(1)
-            }
-            panelMode == ImePanelMode.AI && diff != null && diff.repromptMode -> {
-                if (diff.repromptInput.isNotEmpty()) {
-                    aiDiffSession = diff.copy(repromptInput = diff.repromptInput.dropLast(1))
-                }
-            }
+            draft != null || panelMode == ImePanelMode.CALC || panelMode == ImePanelMode.AI && diff != null && diff.repromptMode -> fieldBackspace()
             else -> if (!lens.onBackspace()) {
                 onBackspace()
                 lens.onTyped()
             }
-        }
-    }
-
-    fun handleCastResult(result: CastResult) {
-        when (result) {
-            is CastResult.Calculation -> {
-                onCommitText(result.answer)
-                castQuery = ""
-                panelMode = ImePanelMode.NONE
-            }
-            is CastResult.SnippetMatch -> {
-                onCommitText(result.preview)
-                castQuery = ""
-                panelMode = ImePanelMode.NONE
-            }
-            is CastResult.ClipboardMatch -> {
-                onCommitText(result.item.text)
-                castQuery = ""
-                panelMode = ImePanelMode.NONE
-            }
-            is CastResult.AppMatch -> {
-                appRepository.launch(result.app)
-                castQuery = ""
-                panelMode = ImePanelMode.NONE
-            }
-            else -> Unit
         }
     }
 
@@ -295,7 +328,8 @@ internal fun KeyboardScreen(
         if (mode == panelMode) return
         lens.closeReview()
         lens.dismissLens()
-        if (panelMode == ImePanelMode.CAST) castQuery = ""
+        if (panelMode == ImePanelMode.CALC) calcInput = ""
+        calcLetters = false
         if (panelMode == ImePanelMode.AI) {
             aiDiffSession = null
             aiError = null
@@ -345,7 +379,8 @@ internal fun KeyboardScreen(
     fun closePanel() {
         editDraft = null
         panelMode = ImePanelMode.NONE
-        castQuery = ""
+        calcInput = ""
+        calcLetters = false
         aiDiffSession = null
         aiError = null
     }
@@ -393,7 +428,7 @@ internal fun KeyboardScreen(
     fun handleEnter() {
         when {
             editDraft != null -> advanceEdit()
-            panelMode == ImePanelMode.CAST -> castResults.firstOrNull()?.let { handleCastResult(it) }
+            panelMode == ImePanelMode.CALC -> insertCalcResult()
             panelMode == ImePanelMode.AI && aiDiffSession?.repromptMode == true -> runReprompt()
             else -> onEnter()
         }
@@ -405,6 +440,79 @@ internal fun KeyboardScreen(
         val action = aiActions.firstOrNull { it.label.contains("fix", ignoreCase = true) } ?: aiActions.firstOrNull()
         selectTab(ImePanelMode.AI)
         action?.let(::runAiTransform)
+    }
+
+    /** Backspace: tap deletes, drag selects words to delete; inside an internal field it edits that field. */
+    @Composable
+    fun Backspace(modifier: Modifier) {
+        BackspaceSelectKey(
+            modifier = modifier,
+            enableWordSelect = true,
+            onTap = ::handleBackspaceTap,
+            onBeginSelect = {
+                spaceStatusLabel = "DELETE"
+                if (isInternalTypingActive()) fieldBeginSelect() else onBeginWordSelection()
+            },
+            onUpdateSelect = { steps -> if (isInternalTypingActive()) fieldUpdateSelect(steps) else onUpdateWordSelection(steps) },
+            onEndSelect = { delete ->
+                spaceStatusLabel = null
+                fieldDrag = null
+                val internal = isInternalTypingActive()
+                if (!internal) onEndWordSelection()
+                if (delete) {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    if (internal) fieldBackspace() else onBackspace()
+                }
+            },
+        )
+    }
+
+    /** The spacebar, same gestures everywhere; in an internal field the cursor / selection move there. */
+    @Composable
+    fun Spacebar(modifier: Modifier) {
+        SpacebarGestureKey(
+            label = when {
+                lens.accepting != null -> "RELEASE TO WRITE"
+                spaceStatusLabel != null -> spaceStatusLabel!!
+                editDraft != null -> editDraft!!.label.uppercase()
+                panelMode == ImePanelMode.CALC -> "CALC"
+                panelMode == ImePanelMode.AI && aiDiffSession?.repromptMode == true -> "RE-PROMPT"
+                lens.ladder != null -> if (lens.ladder?.step == 0) "↓ CANCEL" else "RELEASE · ↓ CANCEL"
+                panelMode != ImePanelMode.NONE -> ""
+                lens.phrase != null -> "↑ REPHRASE"
+                lens.lens != null -> "↑ VARIANTS"
+                lens.prediction != null -> "→ " + lens.prediction!!.words.take(3).joinToString(" ")
+                lens.suggestions?.slots?.getOrNull(1) != null -> "→ " + lens.suggestions!!.slots[1]!!.word
+                lens.typoCount > 0 -> "↑ FIX"
+                lens.aiError != null && aiConfigured -> lens.aiError!!
+                else -> ""
+            },
+            enableCursorGestures = true,
+            loading = lens.predictLoading,
+            modifier = modifier,
+            onTap = { handleKeyInput(" ") },
+            onMoveCursorBy = { d -> if (isInternalTypingActive()) fieldMove(d) else onMoveCursorBy(d) },
+            onBeginSelect = {
+                spaceStatusLabel = "SELECT"
+                if (isInternalTypingActive()) fieldBeginSelect() else onBeginWordSelection()
+            },
+            onUpdateSelect = { steps -> if (isInternalTypingActive()) fieldUpdateSelect(steps) else onUpdateWordSelection(steps) },
+            onEndGesture = {
+                spaceStatusLabel = null
+                fieldDrag = null
+                onEndWordSelection()
+            },
+            onCursorModeActive = { active ->
+                spaceStatusLabel = if (active) "CURSOR" else null
+                if (!active) lens.endAccept()
+            },
+            onUndoTapForSelect = { if (isInternalTypingActive()) fieldBackspace() else onBackspace() },
+            onLadderStart = { anchor -> if (panelMode == ImePanelMode.NONE && !isInternalTypingActive()) lens.beginLadder(anchor) else 0 },
+            onLadderStep = lens::stepLadder,
+            onLadderEnd = { apply -> lens.endLadder(apply) { selectTab(ImePanelMode.AI) } },
+            onAcceptBegin = { !isInternalTypingActive() && lens.beginAccept() },
+            onAim = lens::aimAccept,
+        )
     }
 
     var hostOrigin by remember { mutableStateOf(Offset.Zero) }
@@ -429,7 +537,7 @@ internal fun KeyboardScreen(
         val editing = editDraft != null
         val header = when {
             editing -> HeaderMode.EDIT
-            panelMode == ImePanelMode.CAST -> HeaderMode.CAST
+            panelMode == ImePanelMode.CALC -> HeaderMode.CALC
             reprompting -> HeaderMode.REPROMPT
             lens.ladder != null -> HeaderMode.LADDER
             lens.accepting != null -> HeaderMode.ACCEPT
@@ -449,20 +557,23 @@ internal fun KeyboardScreen(
                 HeaderMode.EDIT -> editDraft?.let { draft ->
                     EditBar(
                         draft = draft,
+                        sel = currentSel(),
                         onSwitchField = { editDraft = draft.next() },
                         onNext = ::advanceEdit,
                         onDelete = ::deleteEdit,
                         onCancel = { editDraft = null },
                     )
                 } ?: Spacer(Modifier.height(ToolbarHeight))
-                HeaderMode.CAST -> CastBar(
-                    query = castQuery,
-                    results = castResults,
-                    onResult = ::handleCastResult,
+                HeaderMode.CALC -> CalcBar(
+                    input = calcInput,
+                    sel = currentSel(),
+                    result = calcResult,
+                    onInsert = ::insertCalcResult,
                     onClose = ::closePanel,
                 )
                 HeaderMode.REPROMPT -> RepromptBar(
                     input = aiDiffSession?.repromptInput.orEmpty(),
+                    sel = currentSel(),
                     loading = aiLoading,
                     onSend = ::runReprompt,
                     onClose = { closeTopLayer() },
@@ -494,7 +605,8 @@ internal fun KeyboardScreen(
 
         // 2. Clip / Snip / AI replace the keys at the same height, so the keyboard never resizes.
         val panelArea = Modifier.height(KeyAreaHeight)
-        val fullPanel = !editing && panelMode == ImePanelMode.CLIPBOARD ||
+        val fullPanel = !editing && panelMode == ImePanelMode.CALC && !calcLetters ||
+            !editing && panelMode == ImePanelMode.CLIPBOARD ||
             !editing && panelMode == ImePanelMode.SNIPPETS ||
             !editing && (panelMode == ImePanelMode.AI && !reprompting)
         val review = lens.review
@@ -521,6 +633,16 @@ internal fun KeyboardScreen(
             } ?: Spacer(panelArea)
         } else if (body != ImePanelMode.NONE) {
             when (body as ImePanelMode) {
+                ImePanelMode.CALC -> CalcPad(
+                    modifier = panelArea,
+                    onKey = ::handleKeyInput,
+                    onClear = { fieldApply(FieldEdit("", FieldSel.at(0))) },
+                    onEquals = ::calcEquals,
+                    onEnter = ::handleEnter,
+                    onLetters = { calcLetters = true },
+                    backspace = { m -> Backspace(m) },
+                    spacebar = { m -> Spacebar(m) },
+                )
                 ImePanelMode.CLIPBOARD -> ClipboardPanel(clips, panelArea) { clip ->
                     onCommitText(clip.text)
                     closePanel()
@@ -619,24 +741,7 @@ internal fun KeyboardScreen(
 
                         LetterKeys(QWERTY_ROWS[2], this)
 
-                        BackspaceSelectKey(
-                            modifier = Modifier.weight(1.45f).height(KeyHeight),
-                            enableWordSelect = !isInternalTypingActive(),
-                            onTap = ::handleBackspaceTap,
-                            onBeginSelect = {
-                                spaceStatusLabel = "DELETE"
-                                onBeginWordSelection()
-                            },
-                            onUpdateSelect = onUpdateWordSelection,
-                            onEndSelect = { delete ->
-                                spaceStatusLabel = null
-                                onEndWordSelection()
-                                if (delete) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onBackspace()
-                                }
-                            },
-                        )
+                        Backspace(Modifier.weight(1.45f).height(KeyHeight))
                     }
                 }
                 when {
@@ -663,7 +768,7 @@ internal fun KeyboardScreen(
                     bgColor = KeyIdle,
                     textColor = GlassColors.TextMuted,
                     fontSize = 13,
-                    onClick = { numpadMode = true },
+                    onClick = { if (panelMode == ImePanelMode.CALC) calcLetters = false else numpadMode = true },
                 )
                 SimpleKeyCap(
                     label = ",",
@@ -671,48 +776,7 @@ internal fun KeyboardScreen(
                     bgColor = KeyIdle,
                     onClick = { handleKeyInput(",") },
                 )
-                SpacebarGestureKey(
-                    label = when {
-                        lens.accepting != null -> "RELEASE TO WRITE"
-                        spaceStatusLabel != null -> spaceStatusLabel!!
-                        editDraft != null -> editDraft!!.label.uppercase()
-                        panelMode == ImePanelMode.CAST -> "CAST"
-                        panelMode == ImePanelMode.AI && aiDiffSession?.repromptMode == true -> "RE-PROMPT"
-                        lens.ladder != null -> if (lens.ladder?.step == 0) "↓ CANCEL" else "RELEASE · ↓ CANCEL"
-                        panelMode != ImePanelMode.NONE -> ""
-                        lens.phrase != null -> "↑ REPHRASE"
-                        lens.lens != null -> "↑ VARIANTS"
-                        lens.prediction != null -> "→ " + lens.prediction!!.words.take(3).joinToString(" ")
-                        lens.suggestions?.slots?.getOrNull(1) != null -> "→ " + lens.suggestions!!.slots[1]!!.word
-                        lens.typoCount > 0 -> "↑ FIX"
-                        lens.aiError != null && aiConfigured -> lens.aiError!!
-                        else -> ""
-                    },
-                    enableCursorGestures = !isInternalTypingActive(),
-                    loading = lens.predictLoading,
-                    modifier = Modifier.weight(4.25f).height(KeyHeight),
-                    onTap = { handleKeyInput(" ") },
-                    onMoveCursorBy = onMoveCursorBy,
-                    onBeginSelect = {
-                        spaceStatusLabel = "SELECT"
-                        onBeginWordSelection()
-                    },
-                    onUpdateSelect = onUpdateWordSelection,
-                    onEndGesture = {
-                        spaceStatusLabel = null
-                        onEndWordSelection()
-                    },
-                    onCursorModeActive = { active ->
-                        spaceStatusLabel = if (active) "CURSOR" else null
-                        if (!active) lens.endAccept()
-                    },
-                    onUndoTapForSelect = onBackspace,
-                    onLadderStart = { anchor -> if (panelMode == ImePanelMode.NONE) lens.beginLadder(anchor) else 0 },
-                    onLadderStep = lens::stepLadder,
-                    onLadderEnd = { apply -> lens.endLadder(apply) { selectTab(ImePanelMode.AI) } },
-                    onAcceptBegin = lens::beginAccept,
-                    onAim = lens::aimAccept,
-                )
+                Spacebar(Modifier.weight(4.25f).height(KeyHeight))
                 val dotSpec = remember { KeyGestureMap.specFor(".", false) }
                 GestureKeyCap(
                     spec = dotSpec,
