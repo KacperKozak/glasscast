@@ -1,5 +1,17 @@
 package dev.glasscast.app.ime
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -38,61 +50,137 @@ import dev.glasscast.app.ui.theme.LocalGlassTint
  */
 
 /**
- * Drag right on the spacebar is taking predicted words. Centre: the text so far, the words
- * taken (accent) and the ones a further move right would take. Above: where a move up goes.
+ * Drag right on the spacebar is taking predicted words. Top: what is in the field so far, with
+ * a caret where the next word lands. Below, a fixed three-slot reel: the option ↑ leads to,
+ * the current one (its next word fills up as the finger moves right), and the one ↓ goes back to.
+ * Nothing changes height, so the text never jumps while the thumb moves.
  */
 @Composable
 internal fun AcceptPanel(accept: AcceptDrag, modifier: Modifier = Modifier) {
     val accent = LocalGlassTint.current.color
-    Column(
-        modifier = modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.Center,
+    Column(modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 6.dp)) {
+        CommittedLine(accept, accent)
+        Spacer(Modifier.weight(1f))
+        val up = accept.upcoming.firstOrNull()
+        PeekRow(
+            text = when {
+                up != null -> up.joinToString(" ")
+                accept.loading -> "✦ more coming…"
+                else -> null
+            },
+            arrow = "↑",
+            dim = up == null,
+        )
+        Spacer(Modifier.height(4.dp))
+        val slot = ReelSlot(accept.index, accept.optionsAt, accept.rest)
+        AnimatedContent(
+            targetState = slot,
+            contentKey = { it.index to it.at },
+            transitionSpec = {
+                if (targetState.at != initialState.at) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else {
+                    val up = targetState.index > initialState.index
+                    (slideInVertically(tween(140)) { if (up) -it else it } + fadeIn(tween(140))) togetherWith
+                        (slideOutVertically(tween(140)) { if (up) it else -it } + fadeOut(tween(100)))
+                }
+            },
+            label = "reel",
+        ) { s ->
+            CurrentCard(s.rest, accept.progress, "${accept.index + 1}/${accept.options.size.coerceAtLeast(1)}", accent)
+        }
+        Spacer(Modifier.height(4.dp))
+        PeekRow(text = accept.previous?.joinToString(" "), arrow = "↓", dim = true)
+    }
+}
+
+private data class ReelSlot(val index: Int, val at: Int, val rest: List<String>)
+
+/** Context (grey) + words taken so far (accent) + caret. Long text keeps its end visible. */
+@Composable
+private fun CommittedLine(accept: AcceptDrag, accent: androidx.compose.ui.graphics.Color) {
+    val ctx = contextTail(accept.context).orEmpty()
+    val taken = accept.words.take(accept.accepted).joinToString(" ").ifEmpty { accept.partial }
+    val full = ctx + taken
+    val cut = (full.length - MAX_COMMITTED).coerceAtLeast(0)
+    val shown = if (cut > 0) "…" + full.substring(cut) else full
+    val ctxEnd = if (cut > 0) (ctx.length - cut).coerceAtLeast(0) + 1 else ctx.length
+    Row(Modifier.fillMaxWidth().height(28.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = buildAnnotatedString {
+                withStyle(SpanStyle(color = GlassColors.TextSubtle)) { append(shown.take(ctxEnd)) }
+                withStyle(SpanStyle(color = accent, fontWeight = FontWeight.SemiBold)) { append(shown.drop(ctxEnd)) }
+            },
+            fontSize = 15.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Clip,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        Box(Modifier.padding(start = 2.dp).width(2.dp).height(18.dp).background(accent))
+    }
+}
+
+/** The option being taken: next word in a pill that fills as the finger moves right, then the rest. */
+@Composable
+private fun CurrentCard(rest: List<String>, progress: Float, counter: String, accent: androidx.compose.ui.graphics.Color) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(58.dp)
+            .clip(GlassShapes.Key)
+            .background(PanelFill)
+            .border(1.dp, accent.copy(alpha = 0.45f), GlassShapes.Key)
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Nearest next option sits right above the current line, like rungs going up.
-        accept.upcoming.take(2).reversed().forEachIndexed { i, words ->
+        if (rest.isEmpty()) {
+            Text("end of the prediction", color = GlassColors.TextSubtle, fontSize = 15.sp, modifier = Modifier.weight(1f))
+        } else {
             Text(
-                text = "↑  " + words.joinToString(" "),
-                color = GlassColors.TextSubtle.copy(alpha = if (i == 0 && accept.upcoming.size > 1) 0.55f else 0.9f),
+                text = rest.first(),
+                color = GlassColors.TextPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(GlassShapes.Pill)
+                    .drawBehind {
+                        drawRect(accent.copy(alpha = 0.10f))
+                        drawRect(accent.copy(alpha = 0.32f), size = size.copy(width = size.width * progress.coerceIn(0f, 1f)))
+                    }
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+            )
+            Text(
+                text = rest.drop(1).joinToString(" "),
+                color = GlassColors.TextMuted,
+                fontSize = 17.sp,
+                lineHeight = 21.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(start = 8.dp),
+            )
+        }
+        Text(counter, color = GlassColors.TextSubtle, fontSize = 11.sp, modifier = Modifier.padding(start = 6.dp))
+    }
+}
+
+/** One dim line for the option above / below the current one (empty slot keeps its height). */
+@Composable
+private fun PeekRow(text: String?, arrow: String, dim: Boolean) {
+    Row(Modifier.fillMaxWidth().height(24.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (text != null) {
+            Text(
+                "$arrow  $text",
+                color = GlassColors.TextSubtle.copy(alpha = if (dim) 0.55f else 0.95f),
                 fontSize = 14.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(bottom = 6.dp),
             )
-        }
-        if (accept.loading) {
-            Text("✦  more ways to go on…", color = accent.copy(alpha = 0.7f), fontSize = 13.sp, modifier = Modifier.padding(bottom = 6.dp))
-        }
-        Text(
-            text = buildAnnotatedString {
-                contextTail(accept.context)?.let { withStyle(SpanStyle(color = GlassColors.TextSubtle)) { append(it) } }
-                val taken = accept.words.take(accept.accepted)
-                if (taken.isNotEmpty()) {
-                    withStyle(SpanStyle(color = accent, fontWeight = FontWeight.SemiBold)) { append(taken.joinToString(" ")) }
-                    append(" ")
-                } else if (accept.partial.isNotEmpty()) {
-                    withStyle(SpanStyle(color = GlassColors.TextMuted)) { append(accept.partial) }
-                    append("  ")
-                }
-                val rest = accept.rest
-                if (rest.isNotEmpty()) {
-                    withStyle(SpanStyle(color = GlassColors.TextPrimary)) { append(rest.first()) }
-                    if (rest.size > 1) withStyle(SpanStyle(color = GlassColors.TextMuted)) { append(" " + rest.drop(1).joinToString(" ")) }
-                }
-            },
-            fontSize = 21.sp,
-            lineHeight = 28.sp,
-            maxLines = 3,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            val hint = GlassColors.TextSubtle
-            Text("←  undo", color = hint, fontSize = 12.sp)
-            Text("↑ ↓  other ways", color = hint, fontSize = 12.sp)
-            Text("→  next word", color = hint, fontSize = 12.sp)
         }
     }
 }
+
+private const val MAX_COMMITTED = 46
 
 /** The last few words before the insertion point, as context ("…bo dzisiaj "). */
 private fun contextTail(context: String): String? {

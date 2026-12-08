@@ -63,6 +63,8 @@ import kotlinx.coroutines.withContext
 private const val PREDICT_WINDOW = 300
 /** Spacebar cursor steps (12dp each) per accepted word. */
 private const val ACCEPT_STEP = 3
+private const val ACCEPT_STEP_F = 3f
+private const val PREFETCH_PAUSE_MS = 250L
 private const val AI_BACKOFF_MS = 30_000L
 private const val CASE_AFTER_TYPING_MS = 1200L
 private const val MIN_REQUEST_GAP_MS = 1200L
@@ -139,14 +141,15 @@ internal data class AcceptDrag(
     val index: Int = 0,
     /** Asking the AI for more ways to go on. */
     val loading: Boolean = false,
-    /** ↑ ran past the last option: move on as soon as more arrive. */
-    val wantNext: Boolean = false,
 ) {
     val rest: List<String> get() = words.drop(accepted)
     /** Ways to go on other than the shown one, next first (only once ↑ was used at this point). */
     val upcoming: List<List<String>> get() = if (optionsAt == accepted) options.drop(index + 1) else emptyList()
+    val previous: List<String>? get() = if (optionsAt == accepted) options.getOrNull(index - 1) else null
+    /** How far the finger is toward taking the next word (0..1). */
+    val progress: Float get() = if (accepted == 0) steps / ACCEPT_STEP_F else ((steps - 1) % ACCEPT_STEP) / ACCEPT_STEP_F
 
-    fun withOption(i: Int) = copy(index = i, words = words.take(accepted) + options[i], wantNext = false)
+    fun withOption(i: Int) = copy(index = i, words = words.take(accepted) + options[i])
 }
 
 internal data class WordSuggestions(val snapshot: EditorSnapshot, val span: WordSpan, val slots: List<Suggestion?>)
@@ -186,7 +189,13 @@ internal class SpaceLensController(
 
     /** A prediction request is on its way (the spacebar shows a sweep). */
     var predictLoading by mutableStateOf(false); private set
-    private var bank: PredictionBank? = null
+    /** Recent AI answers, newest first: older ones still serve when the user steps back. */
+    private var banks: List<PredictionBank> = emptyList()
+
+    private fun addBank(b: PredictionBank) { banks = (listOf(b) + banks.filter { it.anchor != b.anchor }).take(4) }
+
+    private fun known(before: String): List<List<String>> =
+        banks.flatMap { it.resolve(before) }.distinctBy { it.joinToString(" ") { w -> foldWord(w) } }
     private var lastRequestAt = 0L
     /** Bumped per input field, so a late AI answer never lands in another one. */
     private var session = 0
@@ -407,14 +416,14 @@ internal class SpaceLensController(
             return
         }
         // What we already have keeps up with typing locally.
-        val fits = bank?.resolve(before).orEmpty()
+        val fits = known(before)
         prediction = toPrediction(before, fits)
         val anchor = PredictionBank.anchorOf(before)
         if (fits.isNotEmpty() && fits.first().size >= 2) return // Enough runway left.
-        if (bank?.anchor == anchor) return // Already asked from here.
+        if (banks.any { it.anchor == anchor }) return // Already asked from here.
         aiVariants.cachedNext(before)?.let { cached ->
-            bank = PredictionBank(anchor, cached)
-            prediction = toPrediction(before, bank!!.resolve(before))
+            addBank(PredictionBank(anchor, cached))
+            prediction = toPrediction(before, known(before))
             return
         }
         // Right after a space is when a guess helps most; mid-word, wait for a real pause.
@@ -443,12 +452,12 @@ internal class SpaceLensController(
             val candidates = result.getOrNull() ?: return@launch
             if (askedIn != session) return@launch // Another field by now.
             val fresh = PredictionBank(anchor, candidates)
-            bank = fresh
+            addBank(fresh)
             if (accepting != null) return@launch
             val cur = withContext(Dispatchers.IO) { editor.snapshot(before = PREDICT_WINDOW, after = 40) }
                 ?.takeIf { !it.hasSelection && it.text.substring(it.cursor).isBlank() }?.beforeCursor ?: return@launch
             // The user kept typing while waiting: the bank still fits if they typed along with it.
-            val fitsNow = fresh.resolve(cur)
+            val fitsNow = known(cur)
             prediction = toPrediction(cur, fitsNow)
             if (fitsNow.isEmpty() && PredictionBank.anchorOf(cur) != anchor) predictNext()
         }
@@ -519,7 +528,9 @@ internal class SpaceLensController(
             AcceptDrag(
                 snap.base + snap.cursor - partial.length, partial, words, 0, 0, partial.length,
                 context = before.dropLast(partial.length).takeLast(80),
-            )
+                options = rankOptions(words, known(before)),
+                optionsAt = 0,
+            ).also { schedulePrefetch(0) }
         }
         val total = (a.steps + steps).coerceIn(0, a.words.size * ACCEPT_STEP)
         val accepted = (total + ACCEPT_STEP - 1) / ACCEPT_STEP
@@ -532,9 +543,34 @@ internal class SpaceLensController(
         val rel = a.start - snap.base
         if (rel < 0 || rel + a.length > snap.text.length) return 0
         editor.apply(snap, listOf(TextEdit(rel, rel + a.length, text)))
-        accepting = a.copy(steps = total, accepted = accepted, length = text.length)
+        // Other ways to go on from here, known before the finger even goes up.
+        val nowBefore = snap.text.substring(0, rel) + text
+        val rest = a.words.drop(accepted)
+        val options = rankOptions(rest, known(nowBefore))
+        accepting = a.copy(steps = total, accepted = accepted, length = text.length, options = options, optionsAt = accepted, index = 0)
         lastTypingAt = System.currentTimeMillis()
+        schedulePrefetch(accepted)
         return 1
+    }
+
+    /** Current option first, then ones that change the next word, then deeper variants. */
+    private fun rankOptions(current: List<String>, known: List<List<String>>): List<List<String>> {
+        val others = known.filter { it.isNotEmpty() && optionKey(it) != optionKey(current) }
+        val head = current.firstOrNull()?.let(::foldWord)
+        val newNext = others.filter { foldWord(it.first()) != head }.distinctBy { foldWord(it.first()) }
+        return (listOf(current) + newNext + others).distinctBy(::optionKey)
+    }
+
+    private var prefetchJob: Job? = null
+
+    /** A pause mid-drag where nothing else is known: quietly ask for more, so ↑ has somewhere to go. */
+    private fun schedulePrefetch(at: Int) {
+        prefetchJob?.cancel()
+        prefetchJob = scope.launch {
+            delay(PREFETCH_PAUSE_MS)
+            val a = accepting ?: return@launch
+            if (a.accepted == at && a.optionsAt == at && a.options.size <= 2 && !a.loading) requestMoreOptions()
+        }
     }
 
     /**
@@ -546,15 +582,15 @@ internal class SpaceLensController(
         var a = accepting ?: return false
         if (a.optionsAt != a.accepted) {
             val before = editor.snapshot(before = PREDICT_WINDOW, after = 0)?.beforeCursor ?: return false
-            val known = bank?.resolve(before).orEmpty()
-            a = a.copy(options = (listOf(a.rest) + known).distinctBy(::optionKey), optionsAt = a.accepted, index = 0, wantNext = false)
+            a = a.copy(options = (listOf(a.rest) + known(before)).distinctBy(::optionKey), optionsAt = a.accepted, index = 0)
         }
         val target = a.index + dir
         return when {
             target < 0 -> { accepting = a; false }
             target < a.options.size -> { accepting = a.withOption(target); true }
             else -> {
-                accepting = a.copy(wantNext = true)
+                // Never wait under the finger: stay on the last one, more show up above when they land.
+                accepting = a
                 requestMoreOptions()
                 false
             }
@@ -589,23 +625,15 @@ internal class SpaceLensController(
             val now = accepting ?: return@launch
             val samePlace = askedIn == session && now.start == a.start && now.accepted == a.optionsAt && now.optionsAt == a.optionsAt
             if (!samePlace) {
-                if (now.loading) accepting = now.copy(loading = false, wantNext = false)
+                if (now.loading) accepting = now.copy(loading = false)
                 return@launch
             }
             val got = result.getOrNull().orEmpty()
-            if (got.isNotEmpty()) bank = PredictionBank(PredictionBank.anchorOf(before), got)
+            if (got.isNotEmpty()) addBank(PredictionBank(PredictionBank.anchorOf(before), got))
             val merged = (now.options + got).distinctBy(::optionKey)
-            var next = now.copy(options = merged, loading = false, wantNext = false)
-            if (now.wantNext && merged.size > now.index + 1) {
-                next = next.withOption(now.index + 1)
-                optionArrived?.invoke()
-            }
-            accepting = next
+            accepting = now.copy(options = merged, loading = false)
         }
     }
-
-    /** Haptic tick when a late AI answer moves the shown option. */
-    var optionArrived: (() -> Unit)? = null
 
     /** Finger lifted: keep what was accepted; the rest of the prediction stays for the next drag. */
     fun endAccept() {
@@ -764,7 +792,7 @@ internal class SpaceLensController(
 
     fun reset() {
         session++
-        bank = null
+        banks = emptyList()
         dismissLens()
         suggestions = null
         prediction = null

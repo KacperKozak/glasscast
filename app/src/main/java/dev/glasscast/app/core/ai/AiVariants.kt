@@ -61,11 +61,13 @@ class AiVariants(private val provider: AiProvider) {
             "no quotes, no explanations."
         // Static (cacheable by the provider); the text goes in the user message.
         const val NEXT_PROMPT = "You are a mobile keyboard's next-words predictor. Given the text before the cursor, " +
-            "output 7 likely continuations, most likely first, one per line. Each carries on to the natural end of the " +
-            "current sentence (usually 3 to 12 words, with its closing punctuation). Each line must start " +
-            "with a different first word. If the text ends mid-word, the first word of every line must be that word " +
-            "completed (the whole word, not just the missing letters). Same language as the text (Polish or English), " +
-            "proper diacritics, the user's tone. No numbering, quotes, or explanations."
+            "output 8 continuations, one per line, each running to the natural end of the current sentence (usually " +
+            "3 to 12 words, with its closing punctuation). Line 1: the most likely continuation. Lines 2-3: begin with " +
+            "the same first 1-2 words as line 1, then go a different way. Lines 4-5: begin with the same first 3-5 " +
+            "words as line 1, then end differently. Lines 6-8: each begins with a first word different from line 1 " +
+            "and from each other. If the text ends mid-word, the first word of every line must be that word completed " +
+            "(the whole word, not just the missing letters). Same language as the text (Polish or English), proper " +
+            "diacritics, the user's tone. No numbering, quotes, or explanations."
         val VARIANT_OPTIONS = AiRequestOptions(maxTokens = 240, temperature = 0.7, noReasoning = true, readTimeoutMs = 15_000)
         // Room for ~100 tokens of answer plus a thinking model's minimal reasoning (some ignore "off").
         val NEXT_OPTIONS = AiRequestOptions(

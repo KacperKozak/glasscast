@@ -477,7 +477,7 @@ internal fun SpacebarGestureKey(
     // Leaving a horizontal cursor / select drag for the ladder needs a clearer upward move.
     val upFromDragPx = with(density) { 30.dp.toPx() }
     // One option per this much finger travel up / down while accepting predicted words.
-    val cyclePitchPx = with(density) { 34.dp.toPx() }
+    val cyclePitchPx = with(density) { 26.dp.toPx() }
 
     Box(
         modifier = modifier
@@ -499,7 +499,7 @@ internal fun SpacebarGestureKey(
                     var ladderAnchorY = 0f
                     var ladderStepNow = 0
                     var cursorAccum = 0f
-                    var cycleAnchorY = Float.NaN
+                    var cycleRise = 0f
                     var lastWordSteps = 0
 
                     val holdJob = scope.launch {
@@ -538,11 +538,12 @@ internal fun SpacebarGestureKey(
 
                         if (cursorMode && accepting()) {
                             // Taking predicted words: up / down flicks through other ways to go on.
-                            if (cycleAnchorY.isNaN()) cycleAnchorY = change.position.y
-                            val rise = cycleAnchorY - change.position.y
-                            if (abs(rise) >= cyclePitchPx) {
-                                val dir = if (rise > 0) 1 else -1
-                                cycleAnchorY -= dir * cyclePitchPx
+                            // Only clearly vertical travel counts, so a thumb arc doesn't flick by itself.
+                            val dyEv = change.position.y - change.previousPosition.y
+                            if (abs(dyEv) >= abs(dx) * 0.7f) cycleRise -= dyEv
+                            if (abs(cycleRise) >= cyclePitchPx) {
+                                val dir = if (cycleRise > 0) 1 else -1
+                                cycleRise -= dir * cyclePitchPx
                                 cursorAccum = 0f
                                 if (acceptCycle(dir)) keyFeedback?.step()
                             }

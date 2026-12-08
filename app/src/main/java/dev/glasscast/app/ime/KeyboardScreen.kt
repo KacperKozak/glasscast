@@ -20,7 +20,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.draw.alpha
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.runtime.DisposableEffect
@@ -118,7 +117,6 @@ internal fun KeyboardScreen(
     LaunchedEffect(cursorRevision) { lens.onCursorMoved() }
     LaunchedEffect(cursorRevision, aiConfigured) { lens.predictNext() }
     val keyFeedback = LocalKeyFeedback.current
-    SideEffect { lens.optionArrived = { keyFeedback?.step() } }
 
     val castResults = remember(castQuery, apps, clips, snippets, panelMode) {
         if (panelMode == ImePanelMode.CAST) {
