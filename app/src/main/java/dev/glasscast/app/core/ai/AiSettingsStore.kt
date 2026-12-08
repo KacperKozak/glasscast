@@ -7,13 +7,17 @@ import kotlinx.coroutines.flow.asStateFlow
 
 data class AiConfig(
     val baseUrl: String = "https://openrouter.ai/api/v1",
-    val model: String = "google/gemini-3.8-flash",
+    val model: String = "google/gemini-3.5-flash-lite",
     val apiKey: String = "",
     /** Model for next-word predictions while typing; blank = [model]. A fast, non-thinking one is best. */
     val predictModel: String = "",
 )
 
 class AiSettingsStore(context: Context) {
+    private companion object {
+        const val FLASH_LITE_MOVED = "flashLiteMoved"
+    }
+
     private val preferences = context.getSharedPreferences("ai_settings", Context.MODE_PRIVATE)
     private val defaults = AiConfig()
     private val currentConfig = MutableStateFlow(loadConfig())
@@ -22,9 +26,15 @@ class AiSettingsStore(context: Context) {
     private fun loadConfig(): AiConfig {
         val baseUrl = preferences.getString("baseUrl", defaults.baseUrl) ?: defaults.baseUrl
         var model = preferences.getString("model", defaults.model) ?: defaults.model
-        if (baseUrl.contains("openrouter.ai", ignoreCase = true) && model == "google/gemini-2.5-flash") {
+        // Old OpenRouter defaults move once to the fast non-thinking one; a model picked later stays.
+        val oldDefault = model == "google/gemini-2.5-flash" || model == "google/gemini-3.8-flash"
+        if (baseUrl.contains("openrouter.ai", ignoreCase = true) && oldDefault && !preferences.getBoolean(FLASH_LITE_MOVED, false)) {
             model = defaults.model
-            preferences.edit().putString("model", model).apply()
+            preferences.edit().apply {
+                putString("model", model)
+                aiOriginKey(baseUrl)?.let { putString("model_$it", model) }
+                putBoolean(FLASH_LITE_MOVED, true)
+            }.apply()
         }
         val legacyKey = preferences.getString("apiKey", defaults.apiKey) ?: defaults.apiKey
         val origin = aiOriginKey(baseUrl)
