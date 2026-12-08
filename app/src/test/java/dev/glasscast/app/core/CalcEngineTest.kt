@@ -46,3 +46,15 @@ class CalcEngineTest {
         assertNull(CalcEngine.evaluate("hello", rates))
     }
 }
+
+class CastCurrencyTest {
+    @Test fun searchConvertsCurrencies() {
+        val rates = mapOf("USD" to 1.25, "PLN" to 5.0, "EUR" to 1.0)
+        val calc = CommandEngine.search("100 PLN in USD", emptyList(), emptyList(), emptyList(), includeWeb = false, rates = rates)
+            .filterIsInstance<CastResult.Calculation>().single()
+        assertEquals("25 USD", calc.answer)
+        // A bare amount isn't a calculation.
+        assertEquals(0, CommandEngine.search("15 USD", emptyList(), emptyList(), emptyList(), includeWeb = false, rates = rates)
+            .filterIsInstance<CastResult.Calculation>().size)
+    }
+}

@@ -68,6 +68,7 @@ class LauncherActivity : ComponentActivity() {
                     appRepository = app.appRepository,
                     clipboardStore = app.clipboardStore,
                     snippetStore = app.snippetStore,
+                    currencyRates = app.currencyRates,
                     aiSettingsStore = app.aiSettingsStore,
                     appearanceStore = app.appearanceStore,
                     iconMapper = app.appIconMapper,

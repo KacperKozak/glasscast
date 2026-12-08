@@ -3,6 +3,7 @@ package dev.glasscast.app.launcher
 import android.graphics.Rect
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -42,6 +43,7 @@ internal fun LauncherSearchLayer(
     apps: List<LaunchableApp>,
     clipboardStore: ClipboardStore,
     snippetStore: SnippetStore,
+    currencyRates: dev.glasscast.app.core.CurrencyRates,
     gestureSlotsStore: GestureSlotsStore,
     appsByPackage: Map<String, LaunchableApp>,
     icons: LauncherIcons,
@@ -63,7 +65,11 @@ internal fun LauncherSearchLayer(
     val gridPreset by gestureSlotsStore.gridPreset.collectAsState()
     val slots by gestureSlotsStore.slots.collectAsState()
     val query = controller.query
-    val results = remember(query, apps, clips, snippets) { CommandEngine.search(query, apps, clips, snippets) }
+    val rates by currencyRates.rates.collectAsState()
+    // Currency maths in search: fetch rates once the query mentions something to convert.
+    val wantsRates = query.any { it.isLetter() || it in "$€£¥" } && query.any { it.isDigit() }
+    LaunchedEffect(wantsRates) { if (wantsRates) currencyRates.refreshIfStale() }
+    val results = remember(query, apps, clips, snippets, rates) { CommandEngine.search(query, apps, clips, snippets, rates = rates) }
     val modalOpen = controller.modalOpen
 
     SearchOverlay(

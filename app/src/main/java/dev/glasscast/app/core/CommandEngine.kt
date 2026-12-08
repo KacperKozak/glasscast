@@ -29,14 +29,16 @@ object CommandEngine {
         includeApps: Boolean = true,
         includeWeb: Boolean = true,
         includeSettings: Boolean = true,
+        rates: Map<String, Double>? = null,
     ): List<CastResult> {
         val q = query.trim()
         val results = mutableListOf<CastResult>()
 
         // 1. Instant Calculator
-        MathEvaluator.evaluate(q)?.let { answer ->
-            results.add(CastResult.Calculation(expression = q, answer = answer))
-        }
+        // Same calculator as the keyboard's Calc tab for currencies (100 PLN in USD, 20$ + 5 EUR).
+        val answer = MathEvaluator.evaluate(q)
+            ?: (CalcEngine.evaluate(q, rates) as? CalcEngine.Result.Value)?.text?.takeIf { !it.equals(q, ignoreCase = true) }
+        answer?.let { results.add(CastResult.Calculation(expression = q, answer = it)) }
 
         // 2. Empty query: nothing until the user types (All apps lives behind its own button).
         if (q.isEmpty()) return results
