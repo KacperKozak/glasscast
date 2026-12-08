@@ -63,7 +63,7 @@ private val QWERTY_ROWS = listOf(
 /** Solid backdrop (keys have no fill, so nothing behind may show through) with a faint hairline on top. */
 private val KeyboardBackdrop = Brush.verticalGradient(listOf(GlassColors.KeyboardBgTop.copy(alpha = 1f), GlassColors.KeyboardBg.copy(alpha = 1f)))
 
-private enum class HeaderMode { TABS, CAST, REPROMPT, EDIT, LADDER, PHRASE, LENS }
+private enum class HeaderMode { TABS, CAST, REPROMPT, EDIT, LADDER, PHRASE, LENS, SUGGEST }
 
 private const val REVIEW_BODY = "review"
 
@@ -135,7 +135,6 @@ internal fun KeyboardScreen(
     }
 
     fun handleKeyInput(char: String) {
-        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         val diff = aiDiffSession
         val draft = editDraft
         when {
@@ -153,7 +152,6 @@ internal fun KeyboardScreen(
     }
 
     fun handleBackspaceTap() {
-        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         val diff = aiDiffSession
         val draft = editDraft
         when {
@@ -398,6 +396,7 @@ internal fun KeyboardScreen(
             lens.ladder != null -> HeaderMode.LADDER
             panelMode == ImePanelMode.NONE && lens.review == null && lens.phrase != null -> HeaderMode.PHRASE
             panelMode == ImePanelMode.NONE && lens.review == null && lens.lens != null -> HeaderMode.LENS
+            panelMode == ImePanelMode.NONE && lens.review == null && lens.suggestions != null -> HeaderMode.SUGGEST
             else -> HeaderMode.TABS
         }
         AnimatedContent(
@@ -433,6 +432,9 @@ internal fun KeyboardScreen(
                 } ?: Spacer(Modifier.height(ToolbarHeight))
                 HeaderMode.LENS -> lens.lens?.let {
                     LensBar(it, onPick = lens::pickLensVariant, onClose = lens::dismissLens)
+                } ?: Spacer(Modifier.height(ToolbarHeight))
+                HeaderMode.SUGGEST -> lens.suggestions?.let {
+                    SuggestionStrip(it, onPick = lens::pickSuggestion)
                 } ?: Spacer(Modifier.height(ToolbarHeight))
                 HeaderMode.TABS -> KeyboardTabs(
                     current = panelMode,

@@ -24,6 +24,43 @@ class Lexicon private constructor(
     private val scores: HashMap<String, Float>,
     private val byFold: HashMap<String, Array<String>>,
 ) {
+    /** Fold keys in sorted order, for prefix (completion) lookups. */
+    private val sortedFolds: Array<String> = byFold.keys.toTypedArray().also { it.sort() }
+
+    /**
+     * Most frequent words starting with [prefix] (diacritics optional: "dzia" → "działa"),
+     * excluding the prefix itself. Longer completions pay a small penalty per extra letter.
+     */
+    fun completions(prefix: String, limit: Int = 3, blocked: (String) -> Boolean = { false }): List<Fix> {
+        val lower = prefix.lowercase()
+        val folded = foldWord(lower)
+        if (folded.isEmpty()) return emptyList()
+        var i = sortedFolds.binarySearch(folded).let { if (it < 0) -it - 1 else it }
+        val out = ArrayList<Fix>()
+        while (i < sortedFolds.size && sortedFolds[i].startsWith(folded)) {
+            val key = sortedFolds[i++]
+            for (w in byFold.getValue(key)) {
+                if (w == lower || w.length <= lower.length || blocked(w)) continue
+                // Letters the user did type with diacritics must match ("ż" never completes to "z…").
+                if (!w.startsWithLoosely(lower)) continue
+                val extra = w.length - lower.length
+                out += Fix(w.matchCase(prefix), 0f, scores.getValue(w) - extra * COMPLETION_LETTER_COST)
+            }
+        }
+        out.sortByDescending { it.score }
+        return out.take(limit)
+    }
+
+    private fun String.startsWithLoosely(typed: String): Boolean {
+        for (k in typed.indices) {
+            val t = typed[k]
+            if (t != this[k] && foldWord(t.toString()) == t.toString()) {
+                // Plain letter typed: any accented form is fine.
+                if (foldWord(this[k].toString()) != t.toString()) return false
+            } else if (t != this[k]) return false
+        }
+        return true
+    }
     val size: Int get() = scores.size
 
     fun score(word: String): Float? = scores[word.lowercase()]
@@ -94,6 +131,7 @@ class Lexicon private constructor(
     companion object {
         const val DIACRITIC_COST = 0.2f
         const val COST_WEIGHT = 1.6f
+        const val COMPLETION_LETTER_COST = 0.08f
         private const val ALPHABET = "abcdefghijklmnopqrstuvwxyz"
         private val ROWS = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
         private val POS: Map<Char, Pair<Int, Int>> = buildMap {

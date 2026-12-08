@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.glasscast.app.core.ai.AiVariants
+import dev.glasscast.app.core.text.Suggestion
 import dev.glasscast.app.core.text.TextEngine
 import dev.glasscast.app.core.text.Typo
 import dev.glasscast.app.core.text.WordSpan
@@ -94,6 +95,8 @@ internal data class ReviewItem(val typo: Typo, val on: Boolean)
 
 internal data class ReviewState(val snapshot: EditorSnapshot, val from: Int, val items: List<ReviewItem>)
 
+internal data class WordSuggestions(val snapshot: EditorSnapshot, val span: WordSpan, val slots: List<Suggestion?>)
+
 private data class AutoFix(val typed: String, val fixed: String)
 
 /**
@@ -114,6 +117,8 @@ internal class SpaceLensController(
     var ladder by mutableStateOf<LadderState?>(null); private set
     var review by mutableStateOf<ReviewState?>(null); private set
     var typoCount by mutableIntStateOf(0); private set
+    /** Suggestion strip for the word being typed (3 slots), null when not mid-word. */
+    var suggestions by mutableStateOf<WordSuggestions?>(null); private set
 
     private var lastAuto: AutoFix? = null
     private var lastTypingAt = 0L
@@ -136,6 +141,7 @@ internal class SpaceLensController(
      */
     fun onSpace(): Boolean {
         lastAuto = null
+        suggestions = null
         lastTypingAt = System.currentTimeMillis()
         dismissLens()
         val e = engine.value ?: return false
@@ -167,6 +173,7 @@ internal class SpaceLensController(
 
     /** Cursor or selection moved (typing, a spacebar drag, or a tap in the app). Debounced by the caller's restarts. */
     suspend fun onCursorMoved() {
+        updateSuggestions()
         delay(140)
         val e = engine.value ?: return
         if (!editor.spellingEnabled || ladder != null) return
@@ -178,6 +185,42 @@ internal class SpaceLensController(
             if (e.isSuspect(span.word, sentenceStart)) withContext(Dispatchers.Default) { e.fixes(span.word).map { it.word } } else emptyList()
         }
         updateLens(e, snap, fixes)
+    }
+
+    private suspend fun updateSuggestions() {
+        val e = engine.value
+        // Only right after a keystroke: a tap elsewhere in the text gets the lens instead.
+        if (e == null || !editor.spellingEnabled || System.currentTimeMillis() - lastTypingAt > 700) {
+            suggestions = null
+            return
+        }
+        val snap = editor.snapshot(before = 48, after = 1)
+        val before = snap?.beforeCursor
+        if (snap == null || snap.hasSelection || before.isNullOrEmpty() || !before.last().isLetter() ||
+            snap.text.getOrNull(snap.cursor)?.isLetter() == true
+        ) {
+            suggestions = null
+            return
+        }
+        val span = e.words(before).lastOrNull()?.takeIf { it.end == before.length } ?: run { suggestions = null; return }
+        val sentenceStart = e.isSentenceStart(before, span.start)
+        val slots = withContext(Dispatchers.Default) { e.suggest(span.word, sentenceStart) }
+        suggestions = if (slots.all { it == null }) null else WordSuggestions(snap, span, slots)
+    }
+
+    /** Tapped a strip slot: the word replaces what was typed, plus a space. */
+    fun pickSuggestion(s: Suggestion) {
+        val cur = suggestions ?: return
+        suggestions = null
+        val user = engine.value?.user
+        val typed = cur.span.word
+        editor.apply(cur.snapshot, listOf(TextEdit(cur.span.start, cur.span.end, s.word + " ")))
+        when {
+            s.kind == Suggestion.Kind.TYPED -> user?.learnWord(typed)
+            !s.word.startsWith(typed, ignoreCase = true) -> user?.accept(typed, s.word)
+        }
+        lastAuto = null
+        lastTypingAt = System.currentTimeMillis()
     }
 
     /** Word the cursor rests in, if it is mid-text (cursor after the last word = still typing). */
@@ -231,6 +274,8 @@ internal class SpaceLensController(
             }
         }
     }
+
+    fun clearSuggestions() { suggestions = null }
 
     fun dismissLens() {
         aiJob?.cancel()
@@ -367,6 +412,7 @@ internal class SpaceLensController(
 
     fun reset() {
         dismissLens()
+        suggestions = null
         ladder = null
         review = null
         lastAuto = null
@@ -637,5 +683,44 @@ private fun PanelButton(label: String, modifier: Modifier, color: Color, fill: C
         contentAlignment = Alignment.Center,
     ) {
         Text(label, color = color, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+/** Gboard-style strip: three equal slots with hairline dividers; the center one is what space does. */
+@Composable
+internal fun SuggestionStrip(suggestions: WordSuggestions, onPick: (Suggestion) -> Unit) {
+    val accent = LocalGlassTint.current.color
+    Row(
+        modifier = Modifier.fillMaxWidth().height(ToolbarHeight),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        suggestions.slots.forEachIndexed { i, slot ->
+            if (i > 0) Box(Modifier.width(1.dp).height(20.dp).background(GlassColors.TextSubtle.copy(alpha = 0.35f)))
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(ToolbarHeight)
+                    .clip(GlassShapes.Key)
+                    .then(if (slot != null) Modifier.clickable { onPick(slot) } else Modifier),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (slot != null) {
+                    val unknownTyped = slot.kind == Suggestion.Kind.TYPED && i == 0
+                    Text(
+                        text = if (unknownTyped) "“${slot.word}”" else slot.word,
+                        color = when (slot.kind) {
+                            Suggestion.Kind.AUTO -> accent
+                            Suggestion.Kind.TYPED -> if (unknownTyped) GlassColors.TextMuted else GlassColors.TextPrimary
+                            Suggestion.Kind.OTHER -> GlassColors.TextPrimary.copy(alpha = 0.88f)
+                        },
+                        fontSize = 16.sp,
+                        fontWeight = if (i == 1) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 6.dp),
+                    )
+                }
+            }
+        }
     }
 }

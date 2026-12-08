@@ -8,6 +8,18 @@ data class Typo(val span: WordSpan, val fixes: List<String>) {
     val fix: String get() = fixes.first()
 }
 
+/** One slot of the suggestion strip. */
+data class Suggestion(val word: String, val kind: Kind) {
+    enum class Kind {
+        /** Exactly what was typed (kept as is). */
+        TYPED,
+        /** What space will autocorrect to. */
+        AUTO,
+        /** Completion or alternative fix. */
+        OTHER,
+    }
+}
+
 /** What the user taught the keyboard: kept words, rejected and accepted fixes. */
 interface UserWords {
     fun isKnown(word: String): Boolean
@@ -89,7 +101,34 @@ class TextEngine(private val lexicon: Lexicon, val user: UserWords = InMemoryUse
             best.cost > 1.1f -> null
             (lexicon.score(best.word) ?: -99f) < -5.5f -> null
             margin < 0.8f -> null
+            // Looks like the start of a common word ("dzia" → działa), not a slip ("dziś").
+            (lexicon.completions(word, limit = 1).firstOrNull()?.score ?: -99f) > best.score - 0.5f -> null
             else -> best.word
+        }
+    }
+
+    /**
+     * Gboard-style strip for the word being typed: always 3 slots [left, center, right], null = empty. The center is what
+     * space does: the autocorrection (AUTO) or the typed word when it is fine.
+     */
+    fun suggest(typed: String, sentenceStart: Boolean): List<Suggestion?> {
+        if (typed.isEmpty()) return listOf(null, null, null)
+        val auto = confidentFix(typed, sentenceStart)
+        val suspect = isSuspect(typed, sentenceStart)
+        val candidates = LinkedHashSet<String>()
+        val pool = ArrayList<Fix>()
+        pool += lexicon.completions(typed, limit = 4) { user.isRejected(typed, it) }
+        if (suspect) pool += fixes(typed, limit = 3)
+        pool.sortedByDescending { it.score }.forEach { if (it.word != typed && it.word != auto) candidates += it.word }
+        val others = candidates.toList()
+        val typedSlot = Suggestion(typed, Suggestion.Kind.TYPED)
+        fun other(i: Int) = others.getOrNull(i)?.let { Suggestion(it, Suggestion.Kind.OTHER) }
+        return when {
+            auto != null -> listOf(typedSlot, Suggestion(auto, Suggestion.Kind.AUTO), other(0))
+            // Typed a rare "word" that is really the start of a common one ("th" → the): lead with it.
+            suspect || (pool.maxOfOrNull { it.score } ?: -99f) > (lexicon.score(typed) ?: -99f) + 1.5f ->
+                listOf(typedSlot, other(0), other(1))
+            else -> listOf(other(0), typedSlot, other(1))
         }
     }
 

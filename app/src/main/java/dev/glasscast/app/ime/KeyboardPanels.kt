@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.glasscast.app.core.CastResult
@@ -83,6 +84,7 @@ internal enum class ImePanelMode { NONE, CAST, CLIPBOARD, SNIPPETS, AI }
  */
 @Composable
 internal fun KeyOverlayBubble(overlay: KeyOverlayState, hostOrigin: Offset, modifier: Modifier) {
+    if (overlay.preview) return KeyPreview(overlay, hostOrigin, modifier)
     val gap = with(LocalDensity.current) { 6.dp.roundToPx() }
     val accent = LocalGlassTint.current.color
     Layout(
@@ -124,6 +126,36 @@ internal fun KeyOverlayBubble(overlay: KeyOverlayState, hostOrigin: Offset, modi
             val x = (key.left.toInt() - 4.dp.roundToPx())
                 .coerceIn(0, (constraints.maxWidth - placeable.width).coerceAtLeast(0))
             val y = (key.top.toInt() - placeable.height - gap).coerceAtLeast(0)
+            placeable.place(x, y)
+        }
+    }
+}
+
+/** Pressed-letter preview: a raised cap, key-wide, sitting just above the key. */
+@Composable
+private fun KeyPreview(overlay: KeyOverlayState, hostOrigin: Offset, modifier: Modifier) {
+    Layout(
+        modifier = modifier,
+        content = {
+            Box(
+                modifier = Modifier
+                    .shadow(10.dp, GlassShapes.Key)
+                    .clip(GlassShapes.Key)
+                    .background(Color(0xFF2A3245)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(overlay.title, color = GlassColors.TextPrimary, fontSize = 30.sp, fontWeight = FontWeight.Normal, maxLines = 1)
+            }
+        },
+    ) { measurables, constraints ->
+        val key = overlay.anchor.translate(-hostOrigin)
+        val w = (key.width + 8.dp.toPx()).toInt().coerceAtLeast(40.dp.roundToPx())
+        val h = (key.height * 1.15f).toInt()
+        val placeable = measurables.first().measure(Constraints.fixed(w, h))
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            val x = (key.center.x - w / 2f).toInt().coerceIn(0, (constraints.maxWidth - w).coerceAtLeast(0))
+            // Overlaps the top of the key so the top row's preview still fits in the window.
+            val y = (key.top - h + key.height * 0.4f).toInt().coerceAtLeast(0)
             placeable.place(x, y)
         }
     }

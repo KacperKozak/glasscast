@@ -37,6 +37,25 @@ class TextEngineTest {
         assertEquals(listOf("wysłałem", "żeby", "sprawdzić", "definitely"), typos.map { it.fix })
     }
 
+    @Test fun suggestionStrip() {
+        // Unknown word: typed stays on the left, best guess in the center.
+        val dzial = engine.suggest("dzial", false)
+        assertEquals(Suggestion("dzial", Suggestion.Kind.TYPED), dzial[0])
+        assertEquals("działa", dzial[1]?.word)
+        // Confident fix: the center is what space will autocorrect to.
+        assertEquals(Suggestion("żeby", Suggestion.Kind.AUTO), engine.suggest("zeby", false)[1])
+        // Prefix: completions around the (known) typed word, diacritics optional.
+        val dzia = engine.suggest("dzia", false)
+        println("dzia -> $dzia")
+        assertTrue(dzia.filterNotNull().any { it.word.startsWith("dział") })
+        assertNull(engine.confidentFix("dzia", false))
+        val the = engine.suggest("th", false)
+        println("th -> $the")
+        assertTrue(the.filterNotNull().any { it.word == "the" || it.word == "that" })
+        // "ż" typed never completes to a plain "z" word.
+        assertTrue(engine.suggest("ż", false).filterNotNull().filter { it.kind == Suggestion.Kind.OTHER }.all { it.word.startsWith("ż") })
+    }
+
     @Test fun rejectedFixIsLearned() {
         val e = TextEngine(Lexicon.fromScores(mapOf("żeby" to -2f)))
         assertEquals("żeby", e.confidentFix("zeby", false))

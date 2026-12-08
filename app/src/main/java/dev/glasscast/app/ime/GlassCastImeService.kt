@@ -25,6 +25,10 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalView
 import dev.glasscast.app.GlassCastApp
 import dev.glasscast.app.core.ai.parseAiBaseUrl
 import dev.glasscast.app.ui.theme.GlassCastTheme
@@ -217,7 +221,11 @@ class GlassCastImeService :
             setViewTreeSavedStateRegistryOwner(this@GlassCastImeService)
             setContent {
                 val tint by app.appearanceStore.tint.collectAsState()
+                val view = LocalView.current
+                val feedback = remember(view) { KeyFeedback(this@GlassCastImeService, view) }
+                val metrics = KeyMetrics.forScreen(LocalConfiguration.current.screenHeightDp)
                 GlassCastTheme(tint = tint) {
+                    CompositionLocalProvider(LocalKeyFeedback provides feedback, LocalKeyMetrics provides metrics) {
                     KeyboardScreen(
                         appRepository = app.appRepository,
                         clipboardStore = app.clipboardStore,
@@ -264,6 +272,7 @@ class GlassCastImeService :
                         setBackHandler = ::setBackHandler,
                         inputSession = inputSession.intValue,
                     )
+                    }
                 }
             }
         }

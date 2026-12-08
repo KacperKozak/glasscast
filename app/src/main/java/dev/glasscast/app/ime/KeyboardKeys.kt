@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,12 +59,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
-internal val KeyHeight: Dp = 46.dp
 internal val KeyGap: Dp = 5.dp
-internal val KeyRowGap: Dp = 8.dp
-
-/** Fixed height of the key area; panels fill exactly this so the keyboard never resizes. */
-internal val KeyAreaHeight: Dp = KeyHeight * 4 + KeyRowGap * 3
 
 internal data class KeyOverlayState(
     val title: String,
@@ -71,6 +67,8 @@ internal data class KeyOverlayState(
     val selectedIndex: Int,
     /** Pressed key bounds in root coordinates; the bubble floats right above it. */
     val anchor: Rect = Rect.Zero,
+    /** Gboard-style letter preview shown while a key is pressed (no options to pick). */
+    val preview: Boolean = false,
 )
 
 /** Idle key fill: none. Keys are bare labels; only the spacebar keeps a faint bar. */
@@ -88,6 +86,8 @@ internal fun Modifier.keyCap(pressed: Boolean, fill: Color): Modifier {
         animationSpec = tween(if (pressed) 40 else 180),
         label = "Key press",
     )
+    val feedback = LocalKeyFeedback.current
+    LaunchedEffect(pressed) { if (pressed) feedback?.key() }
     return this
         .clip(GlassShapes.Key)
         .background(lerp(fill, GlassColors.KeyPressed, press))
@@ -245,6 +245,7 @@ internal fun GestureKeyCap(
     onOverlayChange: (KeyOverlayState?) -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
+    val keyFeedback = LocalKeyFeedback.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     var pressed by remember { mutableStateOf(false) }
@@ -262,6 +263,7 @@ internal fun GestureKeyCap(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     pressed = true
+                    onOverlayChange(KeyOverlayState(spec.base, listOf(spec.base), 0, bounds, preview = true))
                     var totalDx = 0f
                     var totalDy = 0f
                     var overlayOptions: List<String>? = null
@@ -298,7 +300,7 @@ internal fun GestureKeyCap(
                             holdJob.cancel()
                             overlayOptions = spec.extendedDown
                             selectedIdx = 0
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            keyFeedback?.step()
                             onOverlayChange(KeyOverlayState(spec.base, spec.extendedDown, 0, bounds))
                         }
 
@@ -308,7 +310,7 @@ internal fun GestureKeyCap(
                             val newIdx = offsetSteps.coerceIn(0, opts.lastIndex)
                             if (newIdx != selectedIdx) {
                                 selectedIdx = newIdx
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                keyFeedback?.step()
                                 onOverlayChange(
                                     KeyOverlayState(
                                         spec.base,
@@ -366,6 +368,7 @@ internal fun BackspaceSelectKey(
     onEndSelect: (delete: Boolean) -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
+    val keyFeedback = LocalKeyFeedback.current
     val density = LocalDensity.current
     var pressed by remember { mutableStateOf(false) }
 
@@ -396,7 +399,7 @@ internal fun BackspaceSelectKey(
                             val words = (totalDx / wordStepPx).toInt().coerceAtMost(0)
                             if (words != lastWordSteps) {
                                 lastWordSteps = words
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                keyFeedback?.step()
                                 onUpdateSelect(words)
                             }
                         }
@@ -439,6 +442,7 @@ internal fun SpacebarGestureKey(
     onLadderEnd: (apply: Boolean) -> Unit = {},
 ) {
     val haptic = LocalHapticFeedback.current
+    val keyFeedback = LocalKeyFeedback.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     var pressed by remember { mutableStateOf(false) }
@@ -534,7 +538,7 @@ internal fun SpacebarGestureKey(
                             val step = if (rise < deadPx) 0 else (((rise - deadPx) / pitchPx).toInt() + 1).coerceAtMost(ladderRungs)
                             if (step != ladderStepNow) {
                                 ladderStepNow = step
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                keyFeedback?.step()
                                 ladderStep(step)
                             }
                             continue
@@ -566,7 +570,7 @@ internal fun SpacebarGestureKey(
                             val words = (totalDx / wordStepPx).toInt()
                             if (words != lastWordSteps) {
                                 lastWordSteps = words
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                keyFeedback?.step()
                                 onUpdateSelect(words)
                             }
                         }
