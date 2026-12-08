@@ -44,6 +44,7 @@ import dev.glasscast.app.core.CastResult
 import dev.glasscast.app.core.ClipboardStore
 import dev.glasscast.app.core.CommandEngine
 import dev.glasscast.app.core.SnippetStore
+import dev.glasscast.app.core.settings.AppearanceStore
 import dev.glasscast.app.core.ai.AiAction
 import dev.glasscast.app.core.ai.AiActionStore
 import dev.glasscast.app.core.ai.AiProvider
@@ -60,8 +61,6 @@ private val QWERTY_ROWS = listOf(
     listOf("z", "x", "c", "v", "b", "n", "m"),
 )
 
-/** Solid backdrop (keys have no fill, so nothing behind may show through) with a faint hairline on top. */
-private val KeyboardBackdrop = Brush.verticalGradient(listOf(GlassColors.KeyboardBgTop.copy(alpha = 1f), GlassColors.KeyboardBg.copy(alpha = 1f)))
 
 private enum class HeaderMode { TABS, CAST, REPROMPT, EDIT, LADDER, PHRASE, LENS, SUGGEST }
 
@@ -70,6 +69,7 @@ private const val REVIEW_BODY = "review"
 @Composable
 internal fun KeyboardScreen(
     appRepository: AppRepository,
+    appearanceStore: AppearanceStore,
     clipboardStore: ClipboardStore,
     snippetStore: SnippetStore,
     aiActionStore: AiActionStore,
@@ -372,10 +372,11 @@ internal fun KeyboardScreen(
 
     var hostOrigin by remember { mutableStateOf(Offset.Zero) }
     Box(Modifier.fillMaxWidth().onGloballyPositioned { hostOrigin = it.boundsInRoot().topLeft }) {
+    // Blurred launcher wallpaper behind everything (keys have no fill, the scrim keeps labels readable).
+    KeyboardWallpaper(appearanceStore, Modifier.matchParentSize())
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(KeyboardBackdrop)
             .drawBehind {
                 drawLine(GlassColors.SheenTop, Offset(0f, 0f), Offset(size.width, 0f), strokeWidth = 1.dp.toPx())
             }

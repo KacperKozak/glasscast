@@ -228,6 +228,7 @@ class GlassCastImeService :
                     CompositionLocalProvider(LocalKeyFeedback provides feedback, LocalKeyMetrics provides metrics) {
                     KeyboardScreen(
                         appRepository = app.appRepository,
+                        appearanceStore = app.appearanceStore,
                         clipboardStore = app.clipboardStore,
                         snippetStore = app.snippetStore,
                         aiActionStore = app.aiActionStore,
