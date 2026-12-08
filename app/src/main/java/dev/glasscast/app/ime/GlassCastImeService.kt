@@ -44,7 +44,12 @@ private data class SelectionSession(
     val anchor: Int,
     /** Where word steps count from: the cursor, or the moving end of a selection being continued. */
     val from: Int = anchor,
+    /** An existing selection with no known direction: the first drag picks the end that moves. */
+    val undecided: Boolean = false,
 )
+
+/** The last spacebar selection: which end was fixed and which one moved. */
+private data class SelectionMemory(val anchor: Int, val focus: Int)
 
 class GlassCastImeService :
     InputMethodService(),
@@ -141,24 +146,38 @@ class GlassCastImeService :
     private fun beginWordSelection(): Boolean {
         val snapshot = readFullTextAndCursor() ?: return false
         val (fullText, range) = snapshot
-        // Something is already selected: keep it and carry on from its end (long sentences take a few drags).
-        selectionSession = if (range.first != range.second) {
-            SelectionSession(fullText = fullText, anchor = range.first, from = range.second)
-        } else {
-            SelectionSession(fullText = fullText, anchor = range.second)
+        val (start, end) = minOf(range.first, range.second) to maxOf(range.first, range.second)
+        val memory = lastSelection
+        // Something is already selected: keep it and carry on from the end that was moving, so long
+        // sentences take a few drags. The editor reports selections sorted, so the direction is ours to keep.
+        selectionSession = when {
+            start == end -> SelectionSession(fullText = fullText, anchor = end)
+            memory != null && minOf(memory.anchor, memory.focus) == start && maxOf(memory.anchor, memory.focus) == end ->
+                SelectionSession(fullText = fullText, anchor = memory.anchor, from = memory.focus)
+            else -> SelectionSession(fullText = fullText, anchor = start, from = end, undecided = true)
         }
         return true
     }
 
     private fun updateWordSelection(wordSteps: Int) {
         val ic = currentInputConnection ?: return
-        val session = selectionSession ?: run {
+        var session = selectionSession ?: run {
             if (!beginWordSelection()) return
             selectionSession ?: return
         }
+        if (session.undecided && wordSteps != 0) {
+            // A selection made elsewhere: dragging left grows it to the left, right grows it to the right.
+            val lo = minOf(session.anchor, session.from)
+            val hi = maxOf(session.anchor, session.from)
+            session = if (wordSteps < 0) session.copy(anchor = hi, from = lo, undecided = false) else session.copy(anchor = lo, from = hi, undecided = false)
+            selectionSession = session
+        }
         val focus = WordBoundaryHelper.stepWords(session.fullText, session.from, wordSteps)
         ic.setSelection(session.anchor, focus)
+        lastSelection = SelectionMemory(session.anchor, focus)
     }
+
+    private var lastSelection: SelectionMemory? = null
 
     private fun endWordSelection() {
         selectionSession = null

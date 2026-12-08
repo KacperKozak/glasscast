@@ -153,6 +153,7 @@ internal fun KeyboardScreen(
             else -> {
                 val handled = when {
                     char == " " -> lens.onSpace()
+                    lens.wrapSelection(char) -> true
                     isSpaceEatingMark(char) -> lens.onPunctuation(char)
                     else -> false
                 }

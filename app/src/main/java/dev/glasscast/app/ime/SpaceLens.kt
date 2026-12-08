@@ -78,6 +78,8 @@ private const val CASE_AFTER_TYPING_MS = 1200L
 private const val MIN_REQUEST_GAP_MS = 1200L
 private const val SPACE_EATING_MARKS = ",.!?:;"
 
+private val WRAP_PAIRS = mapOf("(" to ")", "[" to "]", "{" to "}", "<" to ">", "\"" to "\"", "`" to "`", "'" to "'", "„" to "”")
+
 internal fun isSpaceEatingMark(s: String) = s.length == 1 && s[0] in SPACE_EATING_MARKS
 
 /** lower → Title (each word) → UPPER → lower. */
@@ -293,6 +295,21 @@ internal class SpaceLensController(
         // "word |" + "," -> "word, |": the space moves after the mark, so typing just goes on.
         editor.apply(snap, listOf(TextEdit(snap.cursor - 1, snap.cursor, "$mark ")))
         punctSpaceAt = snap.base + snap.cursor + mark.length
+        return true
+    }
+
+    /** An opening bracket or quote typed over a selection wraps it ("(word)"), keeping it selected. */
+    fun wrapSelection(open: String): Boolean {
+        val close = WRAP_PAIRS[open] ?: return false
+        val snap = editor.snapshot(before = 0, after = 0) ?: return false
+        if (!snap.hasSelection) return false
+        val inner = snap.text.substring(snap.selStart, snap.selEnd)
+        editor.apply(
+            snap,
+            listOf(TextEdit(snap.selStart, snap.selEnd, open + inner + close)),
+            cursorTo = snap.selEnd + open.length,
+            selectFrom = snap.selStart + open.length,
+        )
         return true
     }
 

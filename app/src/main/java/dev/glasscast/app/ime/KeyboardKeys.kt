@@ -286,6 +286,15 @@ internal fun GestureKeyCap(
                     var overlayOptions: List<String>? = null
                     var selectedIdx = 0
                     var holdTriggered = false
+                    // What a quick flick would type right now (same rule as on release).
+                    fun flickOutput(): String = when {
+                        abs(totalDy) >= quickThresholdPx && abs(totalDy) >= abs(totalDx) ->
+                            if (totalDy < 0) spec.up ?: spec.base else spec.down ?: spec.base
+                        abs(totalDx) >= quickThresholdPx ->
+                            if (totalDx < 0) spec.left ?: spec.base else spec.right ?: spec.base
+                        else -> spec.base
+                    }
+                    var previewShown = spec.base
 
                     val holdJob = scope.launch {
                         delay(HOLD_POPUP_MS)
@@ -322,6 +331,14 @@ internal fun GestureKeyCap(
                         }
 
                         val opts = overlayOptions
+                        if (opts == null) {
+                            // The bubble shows what the flick will type (". ← !  → ?"), not just the key.
+                            val flick = flickOutput()
+                            if (flick != previewShown) {
+                                previewShown = flick
+                                onOverlayChange(KeyOverlayState(flick, listOf(flick), 0, bounds, preview = true))
+                            }
+                        }
                         if (opts != null && opts.isNotEmpty()) {
                             val offsetSteps = (totalDx / optionStepPx).toInt()
                             val newIdx = offsetSteps.coerceIn(0, opts.lastIndex)
@@ -347,13 +364,7 @@ internal fun GestureKeyCap(
                     val opts = overlayOptions
                     val output = when {
                         opts != null && opts.isNotEmpty() -> opts[selectedIdx.coerceIn(0, opts.lastIndex)]
-                        abs(totalDy) >= quickThresholdPx && abs(totalDy) >= abs(totalDx) -> {
-                            if (totalDy < 0) spec.up ?: spec.base else spec.down ?: spec.base
-                        }
-                        abs(totalDx) >= quickThresholdPx -> {
-                            if (totalDx < 0) spec.left ?: spec.base else spec.right ?: spec.base
-                        }
-                        else -> spec.base
+                        else -> flickOutput()
                     }
                     onCommit(output)
                 }
