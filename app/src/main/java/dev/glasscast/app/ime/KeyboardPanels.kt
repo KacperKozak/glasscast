@@ -16,7 +16,17 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.material3.Icon
 import com.adamglin.PhosphorIcons
 import com.adamglin.phosphoricons.Regular
+import com.adamglin.phosphoricons.regular.ArrowRight
+import com.adamglin.phosphoricons.regular.Check
+import com.adamglin.phosphoricons.regular.Plus
+import com.adamglin.phosphoricons.regular.Trash
 import com.adamglin.phosphoricons.regular.X
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
@@ -359,16 +369,18 @@ internal fun ClipboardPanel(clips: List<ClipItem>, modifier: Modifier, onPick: (
     }
 }
 
-/** Snippets filling the key area: keyword on top, title below. */
+/** Snippets filling the key area: name on top, keyword below. Hold to edit; last tile adds one. */
 @Composable
-internal fun SnippetsPanel(snippets: List<Snippet>, modifier: Modifier, onPick: (Snippet) -> Unit) {
-    if (snippets.isEmpty()) {
-        PanelEmpty("No snippets yet", modifier)
-        return
-    }
+internal fun SnippetsPanel(
+    snippets: List<Snippet>,
+    modifier: Modifier,
+    onPick: (Snippet) -> Unit,
+    onEdit: (Snippet) -> Unit,
+    onNew: () -> Unit,
+) {
     PanelGrid(modifier) {
-        items(snippets) { snip ->
-            PanelTile(onClick = { onPick(snip) }) {
+        items(snippets, key = { it.id }) { snip ->
+            PanelTile(onClick = { onPick(snip) }, onLongClick = { onEdit(snip) }) {
                 Text(
                     text = snip.title,
                     color = GlassColors.TextPrimary.copy(alpha = 0.92f),
@@ -385,6 +397,19 @@ internal fun SnippetsPanel(snippets: List<Snippet>, modifier: Modifier, onPick: 
                 )
             }
         }
+        item(key = "new") { NewTile("New snippet", onNew) }
+    }
+}
+
+/** Dashed-feel "add" tile closing every editable grid, with the hold-to-edit hint. */
+@Composable
+internal fun NewTile(label: String, onClick: () -> Unit) {
+    PanelTile(onClick = onClick, fill = Color.Transparent, outlined = true) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(PhosphorIcons.Regular.Plus, null, tint = LocalGlassTint.current.color, modifier = Modifier.size(14.dp))
+            Text(label, color = LocalGlassTint.current.color, fontSize = 14.sp, maxLines = 1)
+        }
+        Text("Hold a tile to edit", color = GlassColors.TextSubtle, fontSize = 11.sp, maxLines = 1)
     }
 }
 
@@ -396,7 +421,7 @@ private fun PanelEmpty(text: String, modifier: Modifier) {
 }
 
 @Composable
-private fun PanelGrid(modifier: Modifier, content: LazyGridScope.() -> Unit) {
+internal fun PanelGrid(modifier: Modifier, content: LazyGridScope.() -> Unit) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
         modifier = modifier.fillMaxWidth(),
@@ -406,18 +431,164 @@ private fun PanelGrid(modifier: Modifier, content: LazyGridScope.() -> Unit) {
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PanelTile(onClick: () -> Unit, content: @Composable () -> Unit) {
+internal fun PanelTile(
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+    fill: Color = PanelFill,
+    outlined: Boolean = false,
+    enabled: Boolean = true,
+    content: @Composable () -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 60.dp)
             .clip(GlassShapes.Key)
-            .background(PanelFill)
-            .clickable(onClick = onClick)
+            .background(fill)
+            .then(if (outlined) Modifier.border(1.dp, GlassColors.TextSubtle.copy(alpha = 0.25f), GlassShapes.Key) else Modifier)
+            .combinedClickable(
+                enabled = enabled,
+                onClick = onClick,
+                onLongClick = onLongClick?.let { edit ->
+                    {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        edit()
+                    }
+                },
+            )
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
     ) {
         content()
+    }
+}
+
+/** What the edit bar is editing: a snippet or an AI action, new ([id] == null) or existing. */
+internal enum class EditKind { SNIPPET, AI }
+
+internal data class EditDraft(
+    val kind: EditKind,
+    val id: String?,
+    val name: String,
+    val body: String,
+    /** 0 = name, 1 = body (snippet text / AI prompt). */
+    val step: Int = 0,
+    val confirmDelete: Boolean = false,
+) {
+    val bodyLabel: String get() = if (kind == EditKind.SNIPPET) "Text" else "Prompt"
+    val current: String get() = if (step == 0) name else body
+    fun edit(transform: (String) -> String): EditDraft =
+        if (step == 0) copy(name = transform(name), confirmDelete = false) else copy(body = transform(body), confirmDelete = false)
+}
+
+/**
+ * Edit bar in the header row while editing a snippet / AI action: the field chip (tap to switch),
+ * the value with a cursor, delete (existing only, tap twice), Next / Save, and ✕ to cancel.
+ * The keys below type into it; Enter does the same as Next / Save.
+ */
+@Composable
+internal fun EditBar(
+    draft: EditDraft,
+    onSwitchField: () -> Unit,
+    onNext: () -> Unit,
+    onDelete: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val accent = LocalGlassTint.current.color
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(ToolbarHeight)
+            .padding(horizontal = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .height(40.dp)
+                .clip(GlassShapes.Pill)
+                .background(PanelFill)
+                .padding(start = 4.dp, end = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .height(32.dp)
+                    .clip(GlassShapes.Pill)
+                    .background(accent.copy(alpha = 0.14f))
+                    .clickable(onClick = onSwitchField)
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (draft.step == 0) "Name" else draft.bodyLabel,
+                    color = accent,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            val value = draft.current
+            if (value.isEmpty()) {
+                BlinkingCaret()
+                Text(
+                    text = when {
+                        draft.step == 0 -> "Name it…"
+                        draft.kind == EditKind.SNIPPET -> "Text to insert · {date} {time}"
+                        else -> "What should AI do with the text?"
+                    },
+                    color = GlassColors.TextSubtle,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 2.dp),
+                )
+            } else {
+                Text(
+                    text = value,
+                    color = GlassColors.TextPrimary,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.StartEllipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                BlinkingCaret()
+            }
+        }
+        if (draft.id != null) {
+            BarIconButton(
+                icon = PhosphorIcons.Regular.Trash,
+                description = if (draft.confirmDelete) "Tap again to delete" else "Delete",
+                tint = if (draft.confirmDelete) GlassColors.Rose else GlassColors.TextMuted,
+                fill = if (draft.confirmDelete) GlassColors.Rose.copy(alpha = 0.18f) else PanelFill,
+                onClick = onDelete,
+            )
+        }
+        BarIconButton(
+            icon = if (draft.step == 0) PhosphorIcons.Regular.ArrowRight else PhosphorIcons.Regular.Check,
+            description = if (draft.step == 0) "Next" else "Save",
+            tint = accent,
+            fill = accent.copy(alpha = 0.16f),
+            onClick = onNext,
+        )
+        BarCloseButton(onCancel, "Cancel editing")
+    }
+}
+
+@Composable
+private fun BarIconButton(icon: ImageVector, description: String, tint: Color, fill: Color, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(GlassShapes.Pill)
+            .background(fill)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, description, tint = tint, modifier = Modifier.size(17.dp))
     }
 }

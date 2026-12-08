@@ -5,6 +5,7 @@ import dev.glasscast.app.core.AppRepository
 import dev.glasscast.app.core.ClipboardStore
 import dev.glasscast.app.core.SnippetStore
 import dev.glasscast.app.core.SpecialDataRepository
+import dev.glasscast.app.core.ai.AiActionStore
 import dev.glasscast.app.core.ai.AiProvider
 import dev.glasscast.app.core.ai.AiSettingsStore
 import dev.glasscast.app.core.icons.AppIconMapper
@@ -23,6 +24,8 @@ class GlassCastApp : Application() {
     lateinit var aiSettingsStore: AiSettingsStore
         private set
     lateinit var aiProvider: AiProvider
+        private set
+    lateinit var aiActionStore: AiActionStore
         private set
 
     lateinit var appIconMapper: AppIconMapper
@@ -44,6 +47,7 @@ class GlassCastApp : Application() {
         snippetStore = SnippetStore(this)
         aiSettingsStore = AiSettingsStore(this)
         aiProvider = AiProvider(aiSettingsStore)
+        aiActionStore = AiActionStore(this)
         appIconMapper = AppIconMapper(this)
         favoritesStore = FavoritesStore(this)
         gestureSlotsStore = GestureSlotsStore(this)

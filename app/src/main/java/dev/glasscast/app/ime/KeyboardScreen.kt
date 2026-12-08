@@ -44,6 +44,8 @@ import dev.glasscast.app.core.CastResult
 import dev.glasscast.app.core.ClipboardStore
 import dev.glasscast.app.core.CommandEngine
 import dev.glasscast.app.core.SnippetStore
+import dev.glasscast.app.core.ai.AiAction
+import dev.glasscast.app.core.ai.AiActionStore
 import dev.glasscast.app.core.ai.AiProvider
 import dev.glasscast.app.core.ai.WordDiff
 import dev.glasscast.app.ui.theme.GlassColors
@@ -59,11 +61,14 @@ private val QWERTY_ROWS = listOf(
 /** Solid backdrop (keys have no fill, so nothing behind may show through) with a faint hairline on top. */
 private val KeyboardBackdrop = Brush.verticalGradient(listOf(GlassColors.KeyboardBgTop.copy(alpha = 1f), GlassColors.KeyboardBg.copy(alpha = 1f)))
 
+private enum class HeaderMode { TABS, CAST, REPROMPT, EDIT }
+
 @Composable
 internal fun KeyboardScreen(
     appRepository: AppRepository,
     clipboardStore: ClipboardStore,
     snippetStore: SnippetStore,
+    aiActionStore: AiActionStore,
     aiProvider: AiProvider,
     readRewriteTarget: () -> RewriteTarget?,
     onCommitText: (String) -> Unit,
@@ -81,6 +86,7 @@ internal fun KeyboardScreen(
     val apps by appRepository.apps.collectAsState()
     val clips by clipboardStore.items.collectAsState()
     val snippets by snippetStore.snippets.collectAsState()
+    val aiActions by aiActionStore.actions.collectAsState()
 
     var shifted by remember { mutableStateOf(false) }
     var numpadMode by remember { mutableStateOf(false) }
@@ -91,6 +97,8 @@ internal fun KeyboardScreen(
     var aiDiffSession by remember { mutableStateOf<AiDiffSession?>(null) }
     var keyOverlay by remember { mutableStateOf<KeyOverlayState?>(null) }
     var spaceStatusLabel by remember { mutableStateOf<String?>(null) }
+    // Snippet / AI action being created or edited; the keys type into it via the header edit bar.
+    var editDraft by remember { mutableStateOf<EditDraft?>(null) }
 
     val castResults = remember(castQuery, apps, clips, snippets, panelMode) {
         if (panelMode == ImePanelMode.CAST) {
@@ -109,13 +117,15 @@ internal fun KeyboardScreen(
     }
 
     fun isInternalTypingActive(): Boolean {
-        return panelMode == ImePanelMode.CAST || (panelMode == ImePanelMode.AI && aiDiffSession?.repromptMode == true)
+        return editDraft != null || panelMode == ImePanelMode.CAST || (panelMode == ImePanelMode.AI && aiDiffSession?.repromptMode == true)
     }
 
     fun handleKeyInput(char: String) {
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         val diff = aiDiffSession
+        val draft = editDraft
         when {
+            draft != null -> editDraft = draft.edit { it + char }
             panelMode == ImePanelMode.CAST -> castQuery += char
             panelMode == ImePanelMode.AI && diff != null && diff.repromptMode -> {
                 aiDiffSession = diff.copy(repromptInput = diff.repromptInput + char)
@@ -128,7 +138,9 @@ internal fun KeyboardScreen(
     fun handleBackspaceTap() {
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         val diff = aiDiffSession
+        val draft = editDraft
         when {
+            draft != null -> editDraft = draft.edit { it.dropLast(1) }
             panelMode == ImePanelMode.CAST -> {
                 if (castQuery.isNotEmpty()) castQuery = castQuery.dropLast(1)
             }
@@ -232,7 +244,46 @@ internal fun KeyboardScreen(
         panelMode = mode
     }
 
+    fun startEdit(kind: EditKind, id: String?, name: String, body: String) {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        shifted = id == null
+        editDraft = EditDraft(kind, id, name, body)
+    }
+
+    /** Enter / Next: name → body, then save (blank name or body just stays on that field). */
+    fun advanceEdit() {
+        val draft = editDraft ?: return
+        when {
+            draft.step == 0 && draft.name.isBlank() -> Unit
+            draft.step == 0 -> editDraft = draft.copy(step = 1, confirmDelete = false)
+            draft.body.isBlank() -> Unit
+            else -> {
+                when (draft.kind) {
+                    EditKind.SNIPPET -> snippetStore.upsert(draft.id, draft.name.trim(), draft.body)
+                    EditKind.AI -> aiActionStore.upsert(draft.id, draft.name.trim(), draft.body.trim())
+                }
+                editDraft = null
+            }
+        }
+    }
+
+    /** Delete asks once (button turns red), the second tap removes it. */
+    fun deleteEdit() {
+        val draft = editDraft ?: return
+        val id = draft.id ?: return
+        if (!draft.confirmDelete) {
+            editDraft = draft.copy(confirmDelete = true)
+            return
+        }
+        when (draft.kind) {
+            EditKind.SNIPPET -> snippetStore.delete(id)
+            EditKind.AI -> aiActionStore.delete(id)
+        }
+        editDraft = null
+    }
+
     fun closePanel() {
+        editDraft = null
         panelMode = ImePanelMode.NONE
         castQuery = ""
         aiDiffSession = null
@@ -243,6 +294,10 @@ internal fun KeyboardScreen(
     fun closeTopLayer(): Boolean {
         val diff = aiDiffSession
         return when {
+            editDraft != null -> {
+                editDraft = null
+                true
+            }
             panelMode == ImePanelMode.AI && diff?.repromptMode == true -> {
                 aiDiffSession = diff.copy(repromptMode = false)
                 true
@@ -270,6 +325,7 @@ internal fun KeyboardScreen(
 
     fun handleEnter() {
         when {
+            editDraft != null -> advanceEdit()
             panelMode == ImePanelMode.CAST -> castResults.firstOrNull()?.let { handleCastResult(it) }
             panelMode == ImePanelMode.AI && aiDiffSession?.repromptMode == true -> runReprompt()
             else -> onEnter()
@@ -294,10 +350,12 @@ internal fun KeyboardScreen(
         // 1. Header row, fixed height. Tabs normally; Cast and the AI re-prompt swap in an input bar
         //    (field in the middle, ✕ on the right) so the keys below never move or shrink.
         val reprompting = panelMode == ImePanelMode.AI && aiDiffSession?.repromptMode == true
+        val editing = editDraft != null
         val header = when {
-            panelMode == ImePanelMode.CAST -> ImePanelMode.CAST
-            reprompting -> ImePanelMode.AI
-            else -> ImePanelMode.NONE
+            editing -> HeaderMode.EDIT
+            panelMode == ImePanelMode.CAST -> HeaderMode.CAST
+            reprompting -> HeaderMode.REPROMPT
+            else -> HeaderMode.TABS
         }
         AnimatedContent(
             targetState = header,
@@ -305,28 +363,37 @@ internal fun KeyboardScreen(
             label = "Header",
         ) { mode ->
             when (mode) {
-                ImePanelMode.CAST -> CastBar(
+                HeaderMode.EDIT -> editDraft?.let { draft ->
+                    EditBar(
+                        draft = draft,
+                        onSwitchField = { editDraft = draft.copy(step = 1 - draft.step, confirmDelete = false) },
+                        onNext = ::advanceEdit,
+                        onDelete = ::deleteEdit,
+                        onCancel = { editDraft = null },
+                    )
+                } ?: Spacer(Modifier.height(ToolbarHeight))
+                HeaderMode.CAST -> CastBar(
                     query = castQuery,
                     results = castResults,
                     onResult = ::handleCastResult,
                     onClose = ::closePanel,
                 )
-                ImePanelMode.AI -> RepromptBar(
+                HeaderMode.REPROMPT -> RepromptBar(
                     input = aiDiffSession?.repromptInput.orEmpty(),
                     loading = aiLoading,
                     onSend = ::runReprompt,
                     onClose = { closeTopLayer() },
                 )
-                else -> KeyboardTabs(current = panelMode, onSelect = ::selectTab)
+                HeaderMode.TABS -> KeyboardTabs(current = panelMode, onSelect = ::selectTab)
             }
         }
         Spacer(Modifier.height(6.dp))
 
         // 2. Clip / Snip / AI replace the keys at the same height, so the keyboard never resizes.
         val panelArea = Modifier.height(KeyAreaHeight)
-        val fullPanel = panelMode == ImePanelMode.CLIPBOARD ||
-            panelMode == ImePanelMode.SNIPPETS ||
-            (panelMode == ImePanelMode.AI && !reprompting)
+        val fullPanel = !editing && panelMode == ImePanelMode.CLIPBOARD ||
+            !editing && panelMode == ImePanelMode.SNIPPETS ||
+            !editing && (panelMode == ImePanelMode.AI && !reprompting)
         AnimatedContent(
             targetState = if (fullPanel) panelMode else ImePanelMode.NONE,
             transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(110)) },
@@ -339,16 +406,25 @@ internal fun KeyboardScreen(
                     onCommitText(clip.text)
                     closePanel()
                 }
-                ImePanelMode.SNIPPETS -> SnippetsPanel(snippets, panelArea) { snip ->
-                    onCommitText(snip.content())
-                    closePanel()
-                }
+                ImePanelMode.SNIPPETS -> SnippetsPanel(
+                    snippets = snippets,
+                    modifier = panelArea,
+                    onPick = { snip ->
+                        onCommitText(snip.content())
+                        closePanel()
+                    },
+                    onEdit = { snip -> startEdit(EditKind.SNIPPET, snip.id, snip.title, snip.text) },
+                    onNew = { startEdit(EditKind.SNIPPET, null, "", "") },
+                )
                 else -> AiPanelContent(
                     loading = aiLoading,
                     error = aiError,
                     diffSession = aiDiffSession,
+                    actions = aiActions,
                     modifier = panelArea,
                     onRunAction = ::runAiTransform,
+                    onEditAction = { action -> startEdit(EditKind.AI, action.id, action.label, action.systemPrompt) },
+                    onNewAction = { startEdit(EditKind.AI, null, "", "") },
                     onToggleHunk = { hunkId ->
                         aiDiffSession = aiDiffSession?.let { s ->
                             s.copy(segments = WordDiff.toggleHunk(s.segments, hunkId))
@@ -458,6 +534,7 @@ internal fun KeyboardScreen(
                 SpacebarGestureKey(
                     label = when {
                         spaceStatusLabel != null -> spaceStatusLabel!!
+                        editDraft != null -> if (editDraft?.step == 0) "NAME" else editDraft!!.bodyLabel.uppercase()
                         panelMode == ImePanelMode.CAST -> "CAST"
                         panelMode == ImePanelMode.AI && aiDiffSession?.repromptMode == true -> "RE-PROMPT"
                         else -> ""

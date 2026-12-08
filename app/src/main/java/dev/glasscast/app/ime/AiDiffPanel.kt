@@ -33,21 +33,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.adamglin.PhosphorIcons
 import com.adamglin.phosphoricons.Regular
-import com.adamglin.phosphoricons.regular.ArrowRight
 import com.adamglin.phosphoricons.regular.Check
 import com.adamglin.phosphoricons.regular.PaperPlaneRight
 import com.adamglin.phosphoricons.regular.PencilSimple
+import androidx.compose.foundation.lazy.grid.items
+import dev.glasscast.app.core.ai.AiAction
 import dev.glasscast.app.core.ai.DiffSegment
 import dev.glasscast.app.ui.theme.GlassChip
 import dev.glasscast.app.ui.theme.GlassColors
 import dev.glasscast.app.ui.theme.LocalGlassTint
 import dev.glasscast.app.ui.theme.GlassShapes
-
-internal data class AiAction(
-    val label: String,
-    val systemPrompt: String,
-    val icon: ImageVector? = null,
-)
 
 internal data class AiDiffSession(
     val target: RewriteTarget,
@@ -58,35 +53,17 @@ internal data class AiDiffSession(
     val repromptInput: String = "",
 )
 
-internal val AI_ACTIONS = listOf(
-    AiAction(
-        label = "Fix PL/EN",
-        systemPrompt = "Fix Polish diacritics, spelling, grammar, and mixed Polish/English phrasing while preserving the original meaning and language mix. Return only the corrected text.",
-    ),
-    AiAction(
-        label = "EN",
-        systemPrompt = "Translate the user's text into natural English. Return only the translated text.",
-        icon = PhosphorIcons.Regular.ArrowRight,
-    ),
-    AiAction(
-        label = "PL",
-        systemPrompt = "Translate the user's text into natural Polish with correct diacritics. Return only the translated text.",
-        icon = PhosphorIcons.Regular.ArrowRight,
-    ),
-    AiAction(
-        label = "Shorter",
-        systemPrompt = "Rewrite the user's text to be shorter and clearer while keeping the original language and meaning. Return only the rewritten text.",
-    ),
-)
-
 /** AI panel sized to the key area: big action tiles, or the diff review once a result is in. */
 @Composable
 internal fun AiPanelContent(
     loading: Boolean,
     error: String?,
     diffSession: AiDiffSession?,
+    actions: List<AiAction>,
     modifier: Modifier,
     onRunAction: (AiAction) -> Unit,
+    onEditAction: (AiAction) -> Unit,
+    onNewAction: () -> Unit,
     onToggleHunk: (Int) -> Unit,
     onToggleReprompt: () -> Unit,
     onApplyDiff: () -> Unit,
@@ -97,7 +74,7 @@ internal fun AiPanelContent(
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (diffSession == null) {
-            AiActionGrid(loading, Modifier.weight(1f), onRunAction)
+            AiActionGrid(actions, loading, Modifier.weight(1f), onRunAction, onEditAction, onNewAction)
         } else {
             AiDiffCard(
                 session = diffSession,
@@ -123,31 +100,42 @@ internal fun AiPanelContent(
     }
 }
 
-/** 2×2 grid of large action tiles. */
+/** Action tiles (name + prompt preview). Tap runs, hold edits, the last tile adds one. */
 @Composable
-private fun AiActionGrid(loading: Boolean, modifier: Modifier, onRunAction: (AiAction) -> Unit) {
+private fun AiActionGrid(
+    actions: List<AiAction>,
+    loading: Boolean,
+    modifier: Modifier,
+    onRunAction: (AiAction) -> Unit,
+    onEditAction: (AiAction) -> Unit,
+    onNewAction: () -> Unit,
+) {
     Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            AI_ACTIONS.chunked(2).forEach { pair ->
-                Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    pair.forEach { action ->
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .clip(GlassShapes.Key)
-                                .background(PanelFill)
-                                .clickable(enabled = !loading) { onRunAction(action) },
-                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            val fg = if (loading) GlassColors.TextSubtle else GlassColors.TextPrimary
-                            if (action.icon != null) Icon(action.icon, null, tint = fg, modifier = Modifier.size(16.dp))
-                            Text(action.label, color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                        }
-                    }
+        PanelGrid(Modifier.fillMaxSize()) {
+            items(actions, key = { it.id }) { action ->
+                PanelTile(
+                    onClick = { onRunAction(action) },
+                    onLongClick = { onEditAction(action) },
+                    enabled = !loading,
+                ) {
+                    Text(
+                        text = action.label,
+                        color = if (loading) GlassColors.TextSubtle else GlassColors.TextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = action.systemPrompt,
+                        color = GlassColors.TextSubtle,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
+            item(key = "new") { NewTile("New action", onNewAction) }
         }
         if (loading) AiSpinner(28.dp)
     }

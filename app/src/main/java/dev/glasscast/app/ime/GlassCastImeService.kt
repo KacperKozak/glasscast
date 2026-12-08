@@ -213,6 +213,7 @@ class GlassCastImeService :
                         appRepository = app.appRepository,
                         clipboardStore = app.clipboardStore,
                         snippetStore = app.snippetStore,
+                        aiActionStore = app.aiActionStore,
                         aiProvider = app.aiProvider,
                         readRewriteTarget = ::readRewriteTarget,
                         onCommitText = { text ->
