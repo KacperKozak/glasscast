@@ -33,7 +33,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.adamglin.PhosphorIcons
 import com.adamglin.phosphoricons.Regular
-import com.adamglin.phosphoricons.regular.ArrowLeft
 import com.adamglin.phosphoricons.regular.ArrowRight
 import com.adamglin.phosphoricons.regular.Check
 import com.adamglin.phosphoricons.regular.PaperPlaneRight
@@ -285,47 +284,50 @@ private fun DiffTokens(segments: List<DiffSegment>, modifier: Modifier, onToggle
     }
 }
 
-/** Re-prompt strip under the tabs while the keys type the tweak. */
+/** Re-prompt takes over the tab row like Cast: field in the middle, send, ✕ on the right. */
 @Composable
-internal fun RepromptStrip(input: String, loading: Boolean, onBack: () -> Unit, onSend: () -> Unit) {
+internal fun RepromptBar(input: String, loading: Boolean, onSend: () -> Unit, onClose: () -> Unit) {
     val accent = LocalGlassTint.current.color
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(InputStripHeight),
+            .height(ToolbarHeight)
+            .padding(horizontal = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
+        Row(
             modifier = Modifier
-                .size(36.dp)
+                .weight(1f)
+                .height(40.dp)
                 .clip(GlassShapes.Pill)
-                .clickable(onClick = onBack),
-            contentAlignment = Alignment.Center,
+                .background(PanelFill)
+                .padding(start = 14.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(PhosphorIcons.Regular.ArrowLeft, "Back to AI result", tint = GlassColors.TextMuted, modifier = Modifier.size(18.dp))
-        }
-        Text(
-            text = input.ifEmpty { "Type a tweak (e.g. more casual)…" },
-            color = if (input.isEmpty()) GlassColors.TextSubtle else GlassColors.TextPrimary,
-            fontSize = 14.sp,
-            maxLines = 1,
-            overflow = TextOverflow.StartEllipsis,
-            modifier = Modifier.weight(1f),
-        )
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(GlassShapes.Pill)
-                .background(accent.copy(alpha = 0.14f))
-                .clickable(enabled = !loading && input.isNotBlank()) { onSend() },
-            contentAlignment = Alignment.Center,
-        ) {
-            if (loading) {
-                AiSpinner(16.dp)
-            } else {
-                Icon(PhosphorIcons.Regular.PaperPlaneRight, "Send re-prompt", tint = accent, modifier = Modifier.size(17.dp))
+            Text(
+                text = input.ifEmpty { "Type a tweak (e.g. more casual)…" },
+                color = if (input.isEmpty()) GlassColors.TextSubtle else GlassColors.TextPrimary,
+                fontSize = 14.sp,
+                maxLines = 1,
+                overflow = TextOverflow.StartEllipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(GlassShapes.Pill)
+                    .background(accent.copy(alpha = 0.16f))
+                    .clickable(enabled = !loading && input.isNotBlank()) { onSend() },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (loading) {
+                    AiSpinner(14.dp)
+                } else {
+                    Icon(PhosphorIcons.Regular.PaperPlaneRight, "Send re-prompt", tint = accent, modifier = Modifier.size(15.dp))
+                }
             }
         }
+        BarCloseButton(onClose, "Back to AI result")
     }
 }

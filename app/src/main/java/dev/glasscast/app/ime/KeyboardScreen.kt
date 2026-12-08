@@ -13,19 +13,14 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.unit.lerp
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -61,10 +56,6 @@ private val QWERTY_ROWS = listOf(
 )
 
 /** Solid backdrop (keys have no fill, so nothing behind may show through) with a faint hairline on top. */
-/** Key size while the Cast / re-prompt strip is showing: 4 rows + strip = normal key area. */
-private val CompactRowGap = 6.dp
-private val CompactKeyHeight = (KeyAreaHeight - InputStripHeight - CompactRowGap - CompactRowGap * 3) / 4
-
 private val KeyboardBackdrop = Brush.verticalGradient(listOf(GlassColors.KeyboardBgTop.copy(alpha = 1f), GlassColors.KeyboardBg.copy(alpha = 1f)))
 
 @Composable
@@ -292,54 +283,37 @@ internal fun KeyboardScreen(
     ) {
         // Floating key gesture / 150ms hold overlay strip
 
-        // 1. Tabs: fixed row, Type in the middle.
+        // 1. Header row, fixed height. Tabs normally; Cast and the AI re-prompt swap in an input bar
+        //    (field in the middle, ✕ on the right) so the keys below never move or shrink.
         val reprompting = panelMode == ImePanelMode.AI && aiDiffSession?.repromptMode == true
-        KeyboardTabs(current = panelMode, onSelect = ::selectTab)
-
-        // Cast and the AI re-prompt need the keys: a strip slides in under the tabs and the keys
-        // shrink by the same amount, so the keyboard's total height never changes.
-        val stripMode = when {
+        val header = when {
             panelMode == ImePanelMode.CAST -> ImePanelMode.CAST
             reprompting -> ImePanelMode.AI
             else -> ImePanelMode.NONE
         }
-        var lastStripMode by remember { mutableStateOf(ImePanelMode.NONE) }
-        if (stripMode != ImePanelMode.NONE) lastStripMode = stripMode
-        val stripProgress by animateFloatAsState(
-            targetValue = if (stripMode != ImePanelMode.NONE) 1f else 0f,
-            animationSpec = tween(220),
-            label = "Input strip",
-        )
-        val keyMetrics = KeyMetrics(
-            height = lerp(NormalKeyMetrics.height, CompactKeyHeight, stripProgress),
-            rowGap = lerp(NormalKeyMetrics.rowGap, CompactRowGap, stripProgress),
-        )
-        Spacer(Modifier.height(6.dp))
-        if (stripProgress > 0f) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height((InputStripHeight + CompactRowGap) * stripProgress)
-                    .clipToBounds()
-                    .graphicsLayer { alpha = stripProgress },
-            ) {
-                when (lastStripMode) {
-                    ImePanelMode.CAST -> CastStrip(
-                        query = castQuery,
-                        results = castResults,
-                        onResult = ::handleCastResult,
-                    )
-                    else -> RepromptStrip(
-                        input = aiDiffSession?.repromptInput.orEmpty(),
-                        loading = aiLoading,
-                        onBack = { closeTopLayer() },
-                        onSend = ::runReprompt,
-                    )
-                }
+        AnimatedContent(
+            targetState = header,
+            transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(110)) },
+            label = "Header",
+        ) { mode ->
+            when (mode) {
+                ImePanelMode.CAST -> CastBar(
+                    query = castQuery,
+                    results = castResults,
+                    onResult = ::handleCastResult,
+                    onClose = ::closePanel,
+                )
+                ImePanelMode.AI -> RepromptBar(
+                    input = aiDiffSession?.repromptInput.orEmpty(),
+                    loading = aiLoading,
+                    onSend = ::runReprompt,
+                    onClose = { closeTopLayer() },
+                )
+                else -> KeyboardTabs(current = panelMode, onSelect = ::selectTab)
             }
         }
+        Spacer(Modifier.height(6.dp))
 
-        CompositionLocalProvider(LocalKeyMetrics provides keyMetrics) {
         // 2. Clip / Snip / AI replace the keys at the same height, so the keyboard never resizes.
         val panelArea = Modifier.height(KeyAreaHeight)
         val fullPanel = panelMode == ImePanelMode.CLIPBOARD ||
@@ -503,7 +477,6 @@ internal fun KeyboardScreen(
                 )
                 EnterKey(Modifier.weight(1.55f).height(KeyHeight), onClick = ::handleEnter)
             }
-        }
         }
         }
         }

@@ -24,8 +24,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.ReadOnlyComposable
-import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,20 +54,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
-/** Key row metrics; Cast / re-prompt shrink them so the keyboard height never changes. */
-internal data class KeyMetrics(val height: Dp, val rowGap: Dp)
-
-internal val NormalKeyMetrics = KeyMetrics(height = 46.dp, rowGap = 8.dp)
-internal val LocalKeyMetrics = compositionLocalOf { NormalKeyMetrics }
-
-/** Fixed height of the key area (4 rows at normal size); panels fill exactly this. */
-internal val KeyAreaHeight: Dp = NormalKeyMetrics.height * 4 + NormalKeyMetrics.rowGap * 3
-
-internal val KeyHeight: Dp
-    @Composable @ReadOnlyComposable get() = LocalKeyMetrics.current.height
+internal val KeyHeight: Dp = 46.dp
 internal val KeyGap: Dp = 5.dp
-internal val KeyRowGap: Dp
-    @Composable @ReadOnlyComposable get() = LocalKeyMetrics.current.rowGap
+internal val KeyRowGap: Dp = 8.dp
+
+/** Fixed height of the key area; panels fill exactly this so the keyboard never resizes. */
+internal val KeyAreaHeight: Dp = KeyHeight * 4 + KeyRowGap * 3
 
 internal data class KeyOverlayState(
     val title: String,

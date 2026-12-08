@@ -8,6 +8,10 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.draw.shadow
+import androidx.compose.material3.Icon
+import com.adamglin.PhosphorIcons
+import com.adamglin.phosphoricons.Regular
+import com.adamglin.phosphoricons.regular.X
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
@@ -113,9 +117,6 @@ internal fun KeyOverlayBubble(overlay: KeyOverlayState, hostOrigin: Offset, modi
 /** Height of the tab row. */
 internal val ToolbarHeight = 44.dp
 
-/** Height of the Cast / re-prompt input strip that slides in under the tabs. */
-internal val InputStripHeight = 40.dp
-
 /** Flat tile fill used by every panel surface: no rim, no gloss. */
 internal val PanelFill = Color(0x0DFFFFFF)
 
@@ -187,51 +188,85 @@ internal fun KeyboardTabs(current: ImePanelMode, onSelect: (ImePanelMode) -> Uni
     }
 }
 
-/** Cast strip under the tabs: the typed query, then results. Enter picks the first one. */
+/** Round ✕ at the right end of an input bar. */
 @Composable
-internal fun CastStrip(
+internal fun BarCloseButton(onClick: () -> Unit, description: String) {
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(GlassShapes.Pill)
+            .background(PanelFill)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(PhosphorIcons.Regular.X, description, tint = GlassColors.TextMuted, modifier = Modifier.size(17.dp))
+    }
+}
+
+/**
+ * Cast takes over the tab row: a wide field in the middle (query, then results inline),
+ * ✕ on the right. The keys below stay full size. Enter picks the first result.
+ */
+@Composable
+internal fun CastBar(
     query: String,
     results: List<CastResult>,
     onResult: (CastResult) -> Unit,
+    onClose: () -> Unit,
 ) {
     val accent = LocalGlassTint.current.color
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(InputStripHeight),
+            .height(ToolbarHeight)
+            .padding(horizontal = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = query.ifEmpty { "Type to cast…" },
-            color = if (query.isEmpty()) GlassColors.TextSubtle else accent,
-            fontSize = 14.sp,
-            fontFamily = FontFamily.Monospace,
-            maxLines = 1,
-            overflow = TextOverflow.StartEllipsis,
+        Row(
             modifier = Modifier
-                .widthIn(max = 132.dp)
-                .padding(start = 10.dp, end = 4.dp),
-        )
-        LazyRow(
-            modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                .weight(1f)
+                .height(40.dp)
+                .clip(GlassShapes.Pill)
+                .background(PanelFill)
+                .padding(start = 14.dp, end = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (results.isEmpty()) {
-                item {
-                    Text(
-                        text = if (query.isEmpty()) "calc · clip · snippet · app" else "No matches",
-                        color = GlassColors.TextSubtle,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                    )
+            if (query.isEmpty()) {
+                Text(
+                    text = "Cast: calc, clip, snippet, app…",
+                    color = GlassColors.TextSubtle,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                Text(
+                    text = query,
+                    color = accent,
+                    fontSize = 15.sp,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                    overflow = TextOverflow.StartEllipsis,
+                    modifier = Modifier.widthIn(max = 120.dp),
+                )
+                LazyRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (results.isEmpty()) {
+                        item { Text("No matches", color = GlassColors.TextSubtle, fontSize = 12.sp, maxLines = 1) }
+                    }
+                    itemsIndexed(results.take(8)) { idx, res ->
+                        CastResultChip(res, primary = idx == 0, onClick = { onResult(res) })
+                    }
                 }
             }
-            itemsIndexed(results.take(8)) { idx, res ->
-                CastResultChip(res, primary = idx == 0, onClick = { onResult(res) })
-            }
         }
+        BarCloseButton(onClose, "Close Cast")
     }
 }
 
