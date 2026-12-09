@@ -1,38 +1,31 @@
 package dev.glasscast.app.ui.shaders
 
 internal const val FROSTED_AGSL = """
-half4 scatteredWallpaper(float2 point, float radius) {
-    float2 x = float2(radius, 0.0);
-    float2 y = float2(0.0, radius);
-    // A compact binomial kernel softens each etched area.
-    return sampleWallpaper(point) * 0.25
-        + (sampleWallpaper(point + x) + sampleWallpaper(point - x)
-        + sampleWallpaper(point + y) + sampleWallpaper(point - y)) * 0.125
-        + (sampleWallpaper(point + x + y) + sampleWallpaper(point - x + y)
-        + sampleWallpaper(point + x - y) + sampleWallpaper(point - x - y)) * 0.0625;
+float3 granule(float2 cell, float2 p) {
+    float3 seed = fract(float3(cell.xyx) * float3(0.1031, 0.1030, 0.0973));
+    seed += dot(seed, seed.yzx + 33.33);
+    seed = fract((seed.xxy + seed.yzz) * seed.zyx);
+    float2 delta = p - cell - (seed.xy - 0.5) * 0.60;
+    float radius = mix(0.25, 0.54, seed.z);
+    float dome = max(1.0 - dot(delta, delta) / (radius * radius), 0.0);
+    return float3(delta * (dome * 6.0), dome * dome * (seed.z - 0.5));
 }
 
 half4 main(float2 fragCoord) {
     float scale = pixelScale();
-    float2 p = fragCoord / (140.0 * scale * featureSize);
-    float ribbon = p.x * 0.72 + p.y * 0.58
-        + sin(p.y * 2.6 + p.x * 0.8) * 0.27 + sin(p.y * 5.2 - p.x * 2.2) * 0.09;
-    float width = 0.20 + cos(p.y * 2.1 - p.x * 1.8) * 0.085;
-    float edge = abs(fract(ribbon) - 0.5) - width;
-    float etched = 1.0 - smoothstep(-0.02, 0.032, edge);
-    half4 glass = sampleWallpaper(fragCoord);
-    if (etched <= 0.0) return glass;
-
-    float2 grainCell = floor(fragCoord / max(1.6 * scale, 1.0));
-    float grain = fract(52.9829189 * fract(dot(grainCell, float2(0.06711056, 0.00583715)))) - 0.5;
-    float effect = etched * strength;
-    float2 offset = (tilt * 6.0 + float2(sin(p.y * 9.0), cos(p.x * 11.0)) * 4.0) * (scale * effect);
-    half4 diffuse = scatteredWallpaper(fragCoord + offset, (2.5 + 6.0 * strength) * scale);
-    float3 color = mix(float3(glass.rgb), float3(diffuse.rgb), effect);
-    float3 frost = mix(float3(0.78), tint, 0.18);
-    float border = 1.0 - smoothstep(0.0, 0.055, abs(edge + 0.01));
-    color = mix(color, frost, effect * (0.25 + border * 0.12)) + grain * (0.075 * effect);
-    return half4(half3(clamp(color, 0.0, 1.0)), glass.a);
+    float2 p = fragCoord / (13.0 * scale * featureSize);
+    float2 cell = floor(p);
+    // The four surrounding seeds cover every granule that can reach this pixel.
+    float3 grain = granule(cell, p)
+        + granule(cell + float2(1.0, 0.0), p)
+        + granule(cell + float2(0.0, 1.0), p)
+        + granule(cell + 1.0, p);
+    half4 diffuse = sampleWallpaper(fragCoord + grain.xy * (scale * strength * 4.0));
+    float3 frost = mix(float3(0.8), tint, 0.12);
+    float light = dot(grain.xy, float2(-0.44, -0.58) + tilt * 0.35);
+    float relief = light * 0.11 + grain.z * 0.10;
+    float3 color = mix(float3(diffuse.rgb), frost, strength * 0.31) + relief * strength;
+    return half4(half3(clamp(color, 0.0, 1.0)), diffuse.a);
 }
 """
 

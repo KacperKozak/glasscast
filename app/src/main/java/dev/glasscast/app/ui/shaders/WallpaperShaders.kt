@@ -2,6 +2,7 @@ package dev.glasscast.app.ui.shaders
 
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
+import android.graphics.Shader
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.ui.geometry.Offset
@@ -46,6 +47,7 @@ fun createWallpaperShader(preset: WallpaperShaderPreset): RuntimeShader? {
 /** Binds the same optics in the preview and on Home. */
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 internal fun RuntimeShader.wallpaperEffect(
+    preset: WallpaperShaderPreset,
     width: Float,
     height: Float,
     tilt: Offset,
@@ -60,7 +62,13 @@ internal fun RuntimeShader.wallpaperEffect(
     setFloatUniform("strength", strength)
     setFloatUniform("featureSize", featureSize)
     if (wavePhase != null) setFloatUniform("wavePhase", wavePhase)
-    return RenderEffect.createRuntimeShaderEffect(this, "content")
+    val optics = RenderEffect.createRuntimeShaderEffect(this, "content")
+    if (preset == WallpaperShaderPreset.FROSTED) {
+        val radius = width * 0.025f * strength
+        val diffusion = RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP)
+        return RenderEffect.createChainEffect(optics, diffusion)
+    }
+    return optics
 }
 
 private const val WALLPAPER_UNIFORMS = """
