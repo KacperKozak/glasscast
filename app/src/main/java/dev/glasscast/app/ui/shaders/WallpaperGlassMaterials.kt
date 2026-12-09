@@ -1,30 +1,46 @@
 package dev.glasscast.app.ui.shaders
 
 internal const val FROSTED_AGSL = """
-float3 granule(float2 cell, float2 p) {
-    float3 seed = fract(float3(cell.xyx) * float3(0.1031, 0.1030, 0.0973));
-    seed += dot(seed, seed.yzx + 33.33);
-    seed = fract((seed.xxy + seed.yzz) * seed.zyx);
-    float2 delta = p - cell - (seed.xy - 0.5) * 0.60;
-    float radius = mix(0.25, 0.54, seed.z);
-    float dome = max(1.0 - dot(delta, delta) / (radius * radius), 0.0);
-    return float3(delta * (dome * 6.0), dome * dome * (seed.z - 0.5));
+// Returns the height and slope of a continuous patch of ice.
+float3 iceSurface(float2 p) {
+    float2 cell = floor(p);
+    float4 x = cell.x + float4(0.0, 1.0, 0.0, 1.0);
+    float4 y = cell.y + float4(0.0, 0.0, 1.0, 1.0);
+    float4 a = fract(x * 0.1031);
+    float4 b = fract(y * 0.1030);
+    float4 c = fract((x + y) * 0.0973);
+    float4 seed = a * (b + 33.33) + b * (c + 33.33) + c * (a + 33.33);
+    float4 corners = fract((a + b + 2.0 * seed) * (c + seed));
+    float2 f = fract(p);
+    float2 blend = f * f * (3.0 - 2.0 * f);
+    float2 rate = 6.0 * f * (1.0 - f);
+    float lower = mix(corners.x, corners.y, blend.x);
+    float upper = mix(corners.z, corners.w, blend.x);
+    float dx = mix(corners.y - corners.x, corners.w - corners.z, blend.y) * rate.x;
+    return float3(mix(lower, upper, blend.y), dx, (upper - lower) * rate.y);
 }
 
 half4 main(float2 fragCoord) {
     float scale = pixelScale();
-    float2 p = fragCoord / (13.0 * scale * featureSize);
-    float2 cell = floor(p);
-    // The four surrounding seeds cover every granule that can reach this pixel.
-    float3 grain = granule(cell, p)
-        + granule(cell + float2(1.0, 0.0), p)
-        + granule(cell + float2(0.0, 1.0), p)
-        + granule(cell + 1.0, p);
-    half4 diffuse = sampleWallpaper(fragCoord + grain.xy * (scale * strength * 4.0));
-    float3 frost = mix(float3(0.8), tint, 0.12);
-    float light = dot(grain.xy, float2(-0.44, -0.58) + tilt * 0.35);
-    float relief = light * 0.11 + grain.z * 0.10;
-    float3 color = mix(float3(diffuse.rgb), frost, strength * 0.31) + relief * strength;
+    float2 p = fragCoord / (10.0 * scale * featureSize);
+    float3 patch = iceSurface(p * 0.073 + 19.0);
+    float thickness = smoothstep(0.20, 0.83, patch.x);
+    float2 flow = p * float2(1.0, 0.66) + patch.yz * 2.4;
+    float3 ripple = iceSurface(flow);
+    float2 rotated = float2(flow.y, -flow.x) * 2.2 + ripple.zx * 1.1 + 41.0;
+    float3 fine = iceSurface(rotated);
+    float2 slope = ripple.yz * 0.60 + fine.zy * float2(-0.50, 0.50);
+
+    // Ripples distort the wallpaper more strongly where the ice has built up.
+    float2 offset = patch.yz * 12.0 + slope * mix(3.0, 9.0, thickness);
+    half4 diffuse = refractWallpaper(fragCoord, offset * (scale * strength));
+    float light = dot(slope, float2(-0.44, -0.66) + tilt * 0.32);
+    float glint = smoothstep(0.16, 0.76, light) * mix(0.025, 0.115, thickness);
+    float shade = min(light, 0.0) * 0.12;
+    float3 frost = mix(float3(0.66, 0.81, 0.90), tint, 0.08);
+    float3 color = mix(float3(diffuse.rgb) * (1.0 + shade * strength),
+        frost, strength * mix(0.018, 0.10, thickness));
+    color += frost * (glint * strength);
     return half4(half3(clamp(color, 0.0, 1.0)), diffuse.a);
 }
 """

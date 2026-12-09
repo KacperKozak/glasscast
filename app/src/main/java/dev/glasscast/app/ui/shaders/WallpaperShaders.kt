@@ -64,7 +64,7 @@ internal fun RuntimeShader.wallpaperEffect(
     if (wavePhase != null) setFloatUniform("wavePhase", wavePhase)
     val optics = RenderEffect.createRuntimeShaderEffect(this, "content")
     if (preset == WallpaperShaderPreset.FROSTED) {
-        val radius = width * 0.025f * strength
+        val radius = width * 0.017f * strength
         val diffusion = RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP)
         return RenderEffect.createChainEffect(optics, diffusion)
     }
