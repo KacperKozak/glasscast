@@ -81,7 +81,6 @@ internal fun LauncherWallpaperLayer(
                     shader != null && strength > 0f && size.width > 0f && size.height > 0f
                 ) {
                     shader.wallpaperEffect(
-                        preset = preset,
                         width = size.width,
                         height = size.height,
                         tilt = tilt,
