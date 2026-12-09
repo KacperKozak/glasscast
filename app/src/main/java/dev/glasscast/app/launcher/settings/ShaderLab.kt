@@ -23,11 +23,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -43,6 +46,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -60,6 +65,7 @@ import dev.glasscast.app.ui.theme.Motion
 import dev.glasscast.app.ui.theme.SegmentedTextRow
 import dev.glasscast.app.ui.theme.hairline
 import dev.glasscast.app.ui.theme.quietFill
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 private val PreviewShape = RoundedCornerShape(18.dp)
@@ -77,8 +83,11 @@ internal fun ShaderLab(
     val scope = rememberCoroutineScope()
     val tint = LocalGlassTint.current.color
 
+    val supportsAgsl = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     val enabled by appearanceStore.wallpaperEnabled.collectAsState()
     val preset by appearanceStore.wallpaperShader.collectAsState()
+    val savedStrength by appearanceStore.wallpaperStrength.collectAsState()
+    var strengthPercent by remember(savedStrength) { mutableFloatStateOf(savedStrength.toFloat()) }
     val gyroEnabled by appearanceStore.wallpaperGyro.collectAsState()
     val wallpaperVersion by appearanceStore.wallpaperVersion.collectAsState()
 
@@ -110,7 +119,7 @@ internal fun ShaderLab(
                 Text(
                     when {
                         !enabled -> "Using system wallpaper"
-                        preset == WallpaperShaderPreset.NONE || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ->
+                        preset == WallpaperShaderPreset.NONE || savedStrength == 0 || !supportsAgsl ->
                             "Active on Home · no effect"
                         else -> "Active on Home · ${preset.label}"
                     },
@@ -152,6 +161,7 @@ internal fun ShaderLab(
 
         ShaderPreviewCanvas(
             preset = preset,
+            strength = strengthPercent / 100f,
             photo = photo,
             tint = tint,
             gyroEnabled = gyroEnabled,
@@ -172,6 +182,34 @@ internal fun ShaderLab(
             wrap = true,
             modifier = Modifier.padding(horizontal = SettingsInset - 4.dp),
         )
+
+        Column(Modifier.fillMaxWidth().padding(horizontal = SettingsInset, vertical = 6.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Strength", color = GlassColors.TextPrimary, fontSize = 14.5.sp)
+                Text("${strengthPercent.roundToInt()}%", color = GlassColors.TextPrimary, fontSize = 12.sp)
+            }
+            Slider(
+                value = strengthPercent,
+                onValueChange = { strengthPercent = it },
+                onValueChangeFinished = {
+                    val rounded = strengthPercent.roundToInt()
+                    strengthPercent = rounded.toFloat()
+                    appearanceStore.setWallpaperStrength(rounded)
+                },
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Strength" },
+                enabled = supportsAgsl && preset != WallpaperShaderPreset.NONE,
+                valueRange = 0f..100f,
+                colors = SliderDefaults.colors(
+                    thumbColor = tint,
+                    activeTrackColor = tint,
+                    inactiveTrackColor = Color.White.copy(alpha = 0.16f),
+                ),
+            )
+        }
 
         Spacer(Modifier.height(6.dp))
 
@@ -249,6 +287,7 @@ private fun MinimalSwitch(checked: Boolean, accent: Color) {
 @Composable
 private fun ShaderPreviewCanvas(
     preset: WallpaperShaderPreset,
+    strength: Float,
     photo: ImageBitmap?,
     tint: Color,
     gyroEnabled: Boolean,
@@ -268,7 +307,9 @@ private fun ShaderPreviewCanvas(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) createWallpaperShader(preset) else null
     }
     val isWater = preset == WallpaperShaderPreset.WATER
-    val wavePhase by rememberWallpaperWavePhase(animate = isWater && shader != null && isVisible)
+    val wavePhase by rememberWallpaperWavePhase(
+        animate = isWater && shader != null && strength > 0f && isVisible,
+    )
 
     Box(
         modifier = modifier
@@ -281,10 +322,17 @@ private fun ShaderPreviewCanvas(
                 .fillMaxSize()
                 .graphicsLayer {
                     renderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                        shader != null && size.width > 0f && size.height > 0f
+                        shader != null && strength > 0f && size.width > 0f && size.height > 0f
                     ) {
-                        shader.wallpaperEffect(preset, size.width, size.height, tilt, tint, if (isWater) wavePhase else null)
-                            .asComposeRenderEffect()
+                        shader.wallpaperEffect(
+                            preset = preset,
+                            width = size.width,
+                            height = size.height,
+                            tilt = tilt,
+                            tint = tint,
+                            strength = strength,
+                            wavePhase = if (isWater) wavePhase else null,
+                        ).asComposeRenderEffect()
                     } else {
                         null
                     }

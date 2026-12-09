@@ -45,6 +45,7 @@ internal fun LauncherWallpaperLayer(
     modifier: Modifier = Modifier,
 ) {
     val preset by appearanceStore.wallpaperShader.collectAsState()
+    val strengthPercent by appearanceStore.wallpaperStrength.collectAsState()
     val gyroEnabled by appearanceStore.wallpaperGyro.collectAsState()
     val wallpaperVersion by appearanceStore.wallpaperVersion.collectAsState()
     val tint = LocalGlassTint.current.color
@@ -65,7 +66,10 @@ internal fun LauncherWallpaperLayer(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) createWallpaperShader(preset) else null
     }
     val isWater = preset == WallpaperShaderPreset.WATER
-    val wavePhase by rememberWallpaperWavePhase(animate = isWater && shader != null && isActive)
+    val strength = strengthPercent / 100f
+    val wavePhase by rememberWallpaperWavePhase(
+        animate = isWater && shader != null && strength > 0f && isActive,
+    )
 
     Box(
         modifier = modifier
@@ -73,9 +77,17 @@ internal fun LauncherWallpaperLayer(
             .graphicsLayer {
                 val blurPx = (blurProgress().coerceIn(0f, 1f) * MaxWallpaperBlurPx)
                 val shaderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                    shader != null && size.width > 0f && size.height > 0f
+                    shader != null && strength > 0f && size.width > 0f && size.height > 0f
                 ) {
-                    shader.wallpaperEffect(preset, size.width, size.height, tilt, tint, if (isWater) wavePhase else null)
+                    shader.wallpaperEffect(
+                        preset = preset,
+                        width = size.width,
+                        height = size.height,
+                        tilt = tilt,
+                        tint = tint,
+                        strength = strength,
+                        wavePhase = if (isWater) wavePhase else null,
+                    )
                 } else {
                     null
                 }

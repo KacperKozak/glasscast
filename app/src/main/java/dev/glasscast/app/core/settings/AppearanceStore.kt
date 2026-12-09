@@ -33,6 +33,11 @@ class AppearanceStore(context: Context) {
     )
     val wallpaperShader: StateFlow<WallpaperShaderPreset> = currentWallpaperShader.asStateFlow()
 
+    private val currentWallpaperStrength = MutableStateFlow(
+        preferences.getInt(KEY_WALLPAPER_STRENGTH, 100).coerceIn(0, 100),
+    )
+    val wallpaperStrength: StateFlow<Int> = currentWallpaperStrength.asStateFlow()
+
     private val currentWallpaperGyro = MutableStateFlow(preferences.getBoolean(KEY_WALLPAPER_GYRO, true))
     val wallpaperGyro: StateFlow<Boolean> = currentWallpaperGyro.asStateFlow()
 
@@ -57,6 +62,13 @@ class AppearanceStore(context: Context) {
         if (currentWallpaperShader.value == preset) return
         preferences.edit().putString(KEY_WALLPAPER_SHADER, preset.id).apply()
         currentWallpaperShader.value = preset
+    }
+
+    fun setWallpaperStrength(percent: Int) {
+        val strength = percent.coerceIn(0, 100)
+        if (currentWallpaperStrength.value == strength) return
+        preferences.edit().putInt(KEY_WALLPAPER_STRENGTH, strength).apply()
+        currentWallpaperStrength.value = strength
     }
 
     fun setWallpaperGyro(enabled: Boolean) {
@@ -126,6 +138,7 @@ class AppearanceStore(context: Context) {
         const val KEY_TINT = "tint_id"
         const val KEY_WALLPAPER_ENABLED = "wallpaper_enabled"
         const val KEY_WALLPAPER_SHADER = "wallpaper_shader"
+        const val KEY_WALLPAPER_STRENGTH = "wallpaper_strength"
         const val KEY_WALLPAPER_GYRO = "wallpaper_gyro"
         const val WALLPAPER_FILENAME = "shader_wallpaper.jpg"
     }

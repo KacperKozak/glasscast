@@ -46,16 +46,18 @@ internal fun RuntimeShader.wallpaperEffect(
     height: Float,
     tilt: Offset,
     tint: Color,
+    strength: Float,
     wavePhase: Float?,
 ): RenderEffect {
     setFloatUniform("resolution", width, height)
     setFloatUniform("tilt", tilt.x, tilt.y)
     setFloatUniform("tint", tint.red, tint.green, tint.blue)
+    setFloatUniform("strength", strength)
     if (wavePhase != null) setFloatUniform("wavePhase", wavePhase)
     val effect = RenderEffect.createRuntimeShaderEffect(this, "content")
     if (preset != WallpaperShaderPreset.FROSTED) return effect
 
-    val radius = 12f * (width / 1080f).coerceAtLeast(0.35f)
+    val radius = 12f * (width / 1080f).coerceAtLeast(0.35f) * strength
     val diffusion = RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP)
     return RenderEffect.createChainEffect(effect, diffusion)
 }
@@ -65,6 +67,7 @@ uniform shader content;
 uniform float2 resolution;
 uniform float2 tilt;
 uniform float3 tint;
+uniform float strength;
 
 float pixelScale() {
     return max(resolution.x / 1080.0, 0.35);
@@ -80,10 +83,10 @@ half4 main(float2 fragCoord) {
     float ribFreq = 0.095;
     float phase = fragCoord.x * ribFreq + tilt.x * 1.2;
     float ribWave = sin(phase);
-    float ribHighlight = pow(max(cos(phase), 0.0), 8.0) * 0.14;
+    float ribHighlight = pow(max(cos(phase), 0.0), 8.0) * (0.14 * strength);
 
-    float2 offset = float2(ribWave * 15.0, 0.0);
-    float2 chroma = float2(2.4, 0.0);
+    float2 offset = float2(ribWave * 15.0, 0.0) * strength;
+    float2 chroma = float2(2.4, 0.0) * strength;
 
     half4 glass = sampleWallpaper(fragCoord + offset);
     half r = sampleWallpaper(fragCoord + offset + chroma).r;
@@ -105,12 +108,12 @@ half4 main(float2 fragCoord) {
         cos(p.y * 3.7 + cos(p.x * 2.3) * 1.5) * 0.65
             + cos(p.y * 5.3 - p.x * 2.6) * 0.35
     );
-    float2 refraction = slope * (float2(12.0, 10.0) + tilt * 3.5) * scale;
+    float2 refraction = slope * (float2(12.0, 10.0) + tilt * 3.5) * (scale * strength);
     half4 glass = sampleWallpaper(fragCoord + refraction);
     float light = dot(slope, float2(-0.4, -0.55) + tilt * 0.25);
     float ridge = max(light, 0.0);
-    float3 color = float3(glass.rgb) * (1.0 + min(light, 0.0) * 0.08)
-        + (float3(0.7) + tint * 0.3) * ridge * ridge * 0.09;
+    float3 color = float3(glass.rgb) * (1.0 + min(light, 0.0) * (0.08 * strength))
+        + (float3(0.7) + tint * 0.3) * ridge * ridge * (0.09 * strength);
     return half4(half3(clamp(color, 0.0, 1.0)), glass.a);
 }
 """
@@ -118,10 +121,11 @@ half4 main(float2 fragCoord) {
 private const val FROSTED_AGSL = """
 half4 main(float2 fragCoord) {
     float scale = pixelScale();
-    half4 glass = sampleWallpaper(fragCoord + tilt * (3.0 * scale));
+    half4 glass = sampleWallpaper(fragCoord + tilt * (3.0 * scale * strength));
     float2 grainCell = floor(fragCoord / max(2.0 * scale, 1.0));
     float grain = fract(52.9829189 * fract(dot(grainCell, float2(0.06711056, 0.00583715)))) - 0.5;
-    float3 color = mix(float3(glass.rgb), float3(0.74) + tint * 0.10, 0.12) + grain * 0.033;
+    float3 color = mix(float3(glass.rgb), float3(0.74) + tint * 0.10, 0.12 * strength)
+        + grain * (0.033 * strength);
     return half4(half3(clamp(color, 0.0, 1.0)), glass.a);
 }
 """
@@ -138,12 +142,12 @@ half4 main(float2 fragCoord) {
     float bevel = 1.0 - smoothstep(0.008, 0.07, min(nearestEdge.x, nearestEdge.y));
     float2 faces = facet - 0.5;
     float2 p = fragCoord + float2(faces.x - faces.y, faces.x + faces.y)
-        * (20.0 * scale) * (float2(1.0) + tilt * 0.45);
-    float2 spectrum = float2(3.0, 1.4) * (bevel * scale);
+        * (20.0 * scale * strength) * (float2(1.0) + tilt * 0.45);
+    float2 spectrum = float2(3.0, 1.4) * (bevel * scale * strength);
     half4 glass = sampleWallpaper(p);
     float3 color = float3(sampleWallpaper(p + spectrum).r, glass.g, sampleWallpaper(p - spectrum).b);
     float light = 0.04 + dot(faces, float2(0.06, -0.09) + tilt * 0.04);
-    color += (float3(0.65) + tint * 0.35) * (bevel * light);
+    color += (float3(0.65) + tint * 0.35) * (bevel * light * strength);
     return half4(half3(clamp(color, 0.0, 1.0)), glass.a);
 }
 """
@@ -184,11 +188,11 @@ half4 main(float2 fragCoord) {
     float bevel = 1.0 - smoothstep(0.75, 4.7, distance);
     float seam = 1.0 - smoothstep(0.45, 1.9, distance);
     float2 outward = p / max(length(p), 1.0);
-    float2 refraction = (outward * 8.0 + tilt * 6.0) * (bevel * scale);
+    float2 refraction = (outward * 8.0 + tilt * 6.0) * (bevel * scale * strength);
     half4 glass = sampleWallpaper(fragCoord + refraction);
     float light = 0.10 + 0.065 * dot(outward, float2(-0.5, -0.6) + tilt * 0.55);
-    float3 color = float3(glass.rgb) * (1.0 - (bevel - seam) * 0.14)
-        + (float3(0.78) + tint * 0.22) * (seam * light);
+    float3 color = float3(glass.rgb) * (1.0 - (bevel - seam) * (0.14 * strength))
+        + (float3(0.78) + tint * 0.22) * (seam * light * strength);
     return half4(half3(clamp(color, 0.0, 1.0)), glass.a);
 }
 """
@@ -205,12 +209,12 @@ half4 main(float2 fragCoord) {
         sin(waveX - wavePhase * 4.0) * 0.61 + sin(waveY * 1.8 + wavePhase * 5.0) * 0.39,
         cos(waveY - wavePhase * 3.0) * 0.64 + cos(waveX * 1.7 + wavePhase * 4.0) * 0.36
     );
-    float2 refraction = slope * (float2(19.0, 15.0) + tilt * 7.0) * scale;
+    float2 refraction = slope * (float2(19.0, 15.0) + tilt * 7.0) * (scale * strength);
     half4 glass = sampleWallpaper(fragCoord + refraction);
     float light = dot(slope, float2(-0.41, -0.56) + tilt * 0.32);
     float ridge = max(light, 0.0);
-    float3 color = float3(glass.rgb) * (1.0 + min(light, 0.0) * 0.06)
-        + (float3(0.78) + tint * 0.22) * ridge * ridge * 0.055;
+    float3 color = float3(glass.rgb) * (1.0 + min(light, 0.0) * (0.06 * strength))
+        + (float3(0.78) + tint * 0.22) * ridge * ridge * (0.055 * strength);
     return half4(half3(clamp(color, 0.0, 1.0)), glass.a);
 }
 """
