@@ -46,6 +46,7 @@ internal fun LauncherWallpaperLayer(
 ) {
     val preset by appearanceStore.wallpaperShader.collectAsState()
     val strengthPercent by appearanceStore.wallpaperStrength.collectAsState()
+    val featureSizePercent by appearanceStore.wallpaperFeatureSize.collectAsState()
     val gyroEnabled by appearanceStore.wallpaperGyro.collectAsState()
     val wallpaperVersion by appearanceStore.wallpaperVersion.collectAsState()
     val tint = LocalGlassTint.current.color
@@ -86,6 +87,7 @@ internal fun LauncherWallpaperLayer(
                         tilt = tilt,
                         tint = tint,
                         strength = strength,
+                        featureSize = featureSizePercent / 100f,
                         wavePhase = if (isWater) wavePhase else null,
                     )
                 } else {

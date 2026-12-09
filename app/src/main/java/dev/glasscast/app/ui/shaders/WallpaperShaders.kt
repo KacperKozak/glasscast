@@ -47,12 +47,14 @@ internal fun RuntimeShader.wallpaperEffect(
     tilt: Offset,
     tint: Color,
     strength: Float,
+    featureSize: Float,
     wavePhase: Float?,
 ): RenderEffect {
     setFloatUniform("resolution", width, height)
     setFloatUniform("tilt", tilt.x, tilt.y)
     setFloatUniform("tint", tint.red, tint.green, tint.blue)
     setFloatUniform("strength", strength)
+    setFloatUniform("featureSize", featureSize)
     if (wavePhase != null) setFloatUniform("wavePhase", wavePhase)
     val effect = RenderEffect.createRuntimeShaderEffect(this, "content")
     if (preset != WallpaperShaderPreset.FROSTED) return effect
@@ -68,6 +70,7 @@ uniform float2 resolution;
 uniform float2 tilt;
 uniform float3 tint;
 uniform float strength;
+uniform float featureSize;
 
 float pixelScale() {
     return max(resolution.x / 1080.0, 0.35);
@@ -81,7 +84,7 @@ half4 sampleWallpaper(float2 point) {
 private const val FLUTED_AGSL = """
 half4 main(float2 fragCoord) {
     float ribFreq = 0.095;
-    float phase = fragCoord.x * ribFreq + tilt.x * 1.2;
+    float phase = fragCoord.x * (ribFreq / featureSize) + tilt.x * 1.2;
     float ribWave = sin(phase);
     float ribHighlight = pow(max(cos(phase), 0.0), 8.0) * (0.14 * strength);
 
@@ -100,7 +103,7 @@ half4 main(float2 fragCoord) {
 private const val HAMMERED_AGSL = """
 half4 main(float2 fragCoord) {
     float scale = pixelScale();
-    float2 p = fragCoord / (64.0 * scale);
+    float2 p = fragCoord / (64.0 * scale * featureSize);
     // Two unevenly coupled waves give the pane shallow, irregular dimples.
     float2 slope = float2(
         sin(p.x * 4.1 + sin(p.y * 2.8) * 1.4) * 0.65
@@ -122,7 +125,7 @@ private const val FROSTED_AGSL = """
 half4 main(float2 fragCoord) {
     float scale = pixelScale();
     half4 glass = sampleWallpaper(fragCoord + tilt * (3.0 * scale * strength));
-    float2 grainCell = floor(fragCoord / max(2.0 * scale, 1.0));
+    float2 grainCell = floor(fragCoord / max(2.0 * scale * featureSize, 1.0));
     float grain = fract(52.9829189 * fract(dot(grainCell, float2(0.06711056, 0.00583715)))) - 0.5;
     float3 color = mix(float3(glass.rgb), float3(0.74) + tint * 0.10, 0.12 * strength)
         + grain * (0.033 * strength);
@@ -137,7 +140,7 @@ half4 main(float2 fragCoord) {
         dot(fragCoord, float2(0.8, 0.6)),
         dot(fragCoord, float2(-0.8, 0.6))
     );
-    float2 facet = fract(axes / (float2(112.0, 92.0) * scale));
+    float2 facet = fract(axes / (float2(112.0, 92.0) * scale * featureSize));
     float2 nearestEdge = min(facet, 1.0 - facet);
     float bevel = 1.0 - smoothstep(0.008, 0.07, min(nearestEdge.x, nearestEdge.y));
     float2 faces = facet - 0.5;
@@ -162,7 +165,7 @@ float segmentDistance(float2 p, float2 start, float2 end) {
 half4 main(float2 fragCoord) {
     float scale = pixelScale();
     float2 impact = resolution * float2(0.73, 0.35);
-    float2 p = (fragCoord - impact) / scale;
+    float2 p = (fragCoord - impact) / (scale * featureSize);
     float2 a = float2(-91.0, -182.0);
     float2 b = float2(94.0, -128.0);
     float2 c = float2(147.0, 34.0);
@@ -202,7 +205,7 @@ uniform float wavePhase;
 
 half4 main(float2 fragCoord) {
     float scale = pixelScale();
-    float2 p = fragCoord / (175.0 * scale);
+    float2 p = fragCoord / (175.0 * scale * featureSize);
     float waveX = p.x * 0.84 + p.y * 0.67 + sin(p.y * 0.8 - wavePhase * 3.0) * 1.1;
     float waveY = p.y * 1.42 - p.x * 0.39 + cos(p.x * 1.2 + wavePhase * 2.0) * 0.7;
     float2 slope = float2(

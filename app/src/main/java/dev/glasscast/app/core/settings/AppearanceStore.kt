@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 
+internal val WallpaperFeatureSizeRange = 50..200
+
 /** Persists appearance preferences: accent tint and custom shader wallpaper settings. */
 class AppearanceStore(context: Context) {
     private val appContext = context.applicationContext
@@ -37,6 +39,11 @@ class AppearanceStore(context: Context) {
         preferences.getInt(KEY_WALLPAPER_STRENGTH, 100).coerceIn(0, 100),
     )
     val wallpaperStrength: StateFlow<Int> = currentWallpaperStrength.asStateFlow()
+
+    private val currentWallpaperFeatureSize = MutableStateFlow(
+        preferences.getInt(KEY_WALLPAPER_FEATURE_SIZE, 100).coerceIn(WallpaperFeatureSizeRange),
+    )
+    val wallpaperFeatureSize: StateFlow<Int> = currentWallpaperFeatureSize.asStateFlow()
 
     private val currentWallpaperGyro = MutableStateFlow(preferences.getBoolean(KEY_WALLPAPER_GYRO, true))
     val wallpaperGyro: StateFlow<Boolean> = currentWallpaperGyro.asStateFlow()
@@ -69,6 +76,13 @@ class AppearanceStore(context: Context) {
         if (currentWallpaperStrength.value == strength) return
         preferences.edit().putInt(KEY_WALLPAPER_STRENGTH, strength).apply()
         currentWallpaperStrength.value = strength
+    }
+
+    fun setWallpaperFeatureSize(percent: Int) {
+        val featureSize = percent.coerceIn(WallpaperFeatureSizeRange)
+        if (currentWallpaperFeatureSize.value == featureSize) return
+        preferences.edit().putInt(KEY_WALLPAPER_FEATURE_SIZE, featureSize).apply()
+        currentWallpaperFeatureSize.value = featureSize
     }
 
     fun setWallpaperGyro(enabled: Boolean) {
@@ -139,6 +153,7 @@ class AppearanceStore(context: Context) {
         const val KEY_WALLPAPER_ENABLED = "wallpaper_enabled"
         const val KEY_WALLPAPER_SHADER = "wallpaper_shader"
         const val KEY_WALLPAPER_STRENGTH = "wallpaper_strength"
+        const val KEY_WALLPAPER_FEATURE_SIZE = "wallpaper_feature_size"
         const val KEY_WALLPAPER_GYRO = "wallpaper_gyro"
         const val WALLPAPER_FILENAME = "shader_wallpaper.jpg"
     }

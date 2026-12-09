@@ -52,6 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.glasscast.app.core.settings.AppearanceStore
+import dev.glasscast.app.core.settings.WallpaperFeatureSizeRange
 import dev.glasscast.app.launcher.home.WallpaperProceduralBackdrop
 import dev.glasscast.app.launcher.home.rememberWallpaperTilt
 import dev.glasscast.app.ui.shaders.WallpaperShaderPreset
@@ -88,6 +89,9 @@ internal fun ShaderLab(
     val preset by appearanceStore.wallpaperShader.collectAsState()
     val savedStrength by appearanceStore.wallpaperStrength.collectAsState()
     var strengthPercent by remember(savedStrength) { mutableFloatStateOf(savedStrength.toFloat()) }
+    val savedFeatureSize by appearanceStore.wallpaperFeatureSize.collectAsState()
+    var featureSizePercent by remember(savedFeatureSize) { mutableFloatStateOf(savedFeatureSize.toFloat()) }
+    val canAdjustEffect = supportsAgsl && preset != WallpaperShaderPreset.NONE
     val gyroEnabled by appearanceStore.wallpaperGyro.collectAsState()
     val wallpaperVersion by appearanceStore.wallpaperVersion.collectAsState()
 
@@ -162,6 +166,7 @@ internal fun ShaderLab(
         ShaderPreviewCanvas(
             preset = preset,
             strength = strengthPercent / 100f,
+            featureSize = featureSizePercent / 100f,
             photo = photo,
             tint = tint,
             gyroEnabled = gyroEnabled,
@@ -184,30 +189,31 @@ internal fun ShaderLab(
         )
 
         Column(Modifier.fillMaxWidth().padding(horizontal = SettingsInset, vertical = 6.dp)) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Strength", color = GlassColors.TextPrimary, fontSize = 14.5.sp)
-                Text("${strengthPercent.roundToInt()}%", color = GlassColors.TextPrimary, fontSize = 12.sp)
-            }
-            Slider(
+            WallpaperSlider(
+                label = "Strength",
                 value = strengthPercent,
+                valueRange = 0f..100f,
+                enabled = canAdjustEffect,
+                tint = tint,
                 onValueChange = { strengthPercent = it },
                 onValueChangeFinished = {
                     val rounded = strengthPercent.roundToInt()
                     strengthPercent = rounded.toFloat()
                     appearanceStore.setWallpaperStrength(rounded)
                 },
-                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Strength" },
-                enabled = supportsAgsl && preset != WallpaperShaderPreset.NONE,
-                valueRange = 0f..100f,
-                colors = SliderDefaults.colors(
-                    thumbColor = tint,
-                    activeTrackColor = tint,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.16f),
-                ),
+            )
+            WallpaperSlider(
+                label = "Feature size",
+                value = featureSizePercent,
+                valueRange = WallpaperFeatureSizeRange.first.toFloat()..WallpaperFeatureSizeRange.last.toFloat(),
+                enabled = canAdjustEffect,
+                tint = tint,
+                onValueChange = { featureSizePercent = it },
+                onValueChangeFinished = {
+                    val rounded = featureSizePercent.roundToInt()
+                    featureSizePercent = rounded.toFloat()
+                    appearanceStore.setWallpaperFeatureSize(rounded)
+                },
             )
         }
 
@@ -252,6 +258,39 @@ internal fun ShaderLab(
 }
 
 @Composable
+private fun WallpaperSlider(
+    label: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    enabled: Boolean,
+    tint: Color,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, color = GlassColors.TextPrimary, fontSize = 14.5.sp)
+        Text("${value.roundToInt()}%", color = GlassColors.TextPrimary, fontSize = 12.sp)
+    }
+    Slider(
+        value = value,
+        onValueChange = onValueChange,
+        onValueChangeFinished = onValueChangeFinished,
+        modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
+        enabled = enabled,
+        valueRange = valueRange,
+        colors = SliderDefaults.colors(
+            thumbColor = tint,
+            activeTrackColor = tint,
+            inactiveTrackColor = Color.White.copy(alpha = 0.16f),
+        ),
+    )
+}
+
+@Composable
 private fun MinimalSwitch(checked: Boolean, accent: Color) {
     val thumbOffset by animateDpAsState(
         targetValue = if (checked) 18.dp else 2.dp,
@@ -288,6 +327,7 @@ private fun MinimalSwitch(checked: Boolean, accent: Color) {
 private fun ShaderPreviewCanvas(
     preset: WallpaperShaderPreset,
     strength: Float,
+    featureSize: Float,
     photo: ImageBitmap?,
     tint: Color,
     gyroEnabled: Boolean,
@@ -331,6 +371,7 @@ private fun ShaderPreviewCanvas(
                             tilt = tilt,
                             tint = tint,
                             strength = strength,
+                            featureSize = featureSize,
                             wavePhase = if (isWater) wavePhase else null,
                         ).asComposeRenderEffect()
                     } else {
