@@ -19,7 +19,7 @@ enum class WallpaperShaderPreset(val id: String, val label: String) {
     WATER("water", "Water"),
     RAIN_GLASS("rain_glass", "Rain Glass"),
     CROSS_REEDED("cross_reeded", "Cross Reeded"),
-    GLASS_BLOCKS("glass_blocks", "Glass Blocks");
+    CROWN_GLASS("crown_glass", "Crown Glass");
 
     companion object {
         fun byId(id: String?): WallpaperShaderPreset =
@@ -39,7 +39,7 @@ fun createWallpaperShader(preset: WallpaperShaderPreset): RuntimeShader? {
         WallpaperShaderPreset.WATER -> WATER_AGSL
         WallpaperShaderPreset.RAIN_GLASS -> RAIN_GLASS_AGSL
         WallpaperShaderPreset.CROSS_REEDED -> CROSS_REEDED_AGSL
-        WallpaperShaderPreset.GLASS_BLOCKS -> GLASS_BLOCKS_AGSL
+        WallpaperShaderPreset.CROWN_GLASS -> CROWN_GLASS_AGSL
     }
     return RuntimeShader(WALLPAPER_UNIFORMS + optics)
 }

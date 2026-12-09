@@ -150,37 +150,28 @@ half4 main(float2 fragCoord) {
     float scale = pixelScale();
     float2 phase = fragCoord / (float2(12.4, 15.7) * (scale * featureSize)) + tilt * 0.72;
     float2 slope = sin(phase);
-    float2 glints = max(cos(phase), 0.0);
-    float2 offset = slope * float2(18.0, 14.0) * (scale * strength);
-    half4 glass = sampleWallpaper(fragCoord + offset);
-    float highlights = pow(glints.x, 12.0) * 0.12 + pow(glints.y, 13.0) * 0.085;
-    float grooves = max(-slope.x, 0.0) * max(-slope.y, 0.0);
-    float3 color = float3(glass.rgb) * (1.0 - grooves * strength * 0.10)
-        + mix(float3(0.71), tint, 0.29) * (highlights * strength);
-    return half4(half3(clamp(color, 0.0, 1.0)), glass.a);
+    float2 offset = slope * float2(14.0, 11.0) * (scale * strength * min(featureSize, 1.3));
+    return refractWallpaper(fragCoord, offset);
 }
 """
 
-internal const val GLASS_BLOCKS_AGSL = """
+internal const val CROWN_GLASS_AGSL = """
 half4 main(float2 fragCoord) {
     float scale = pixelScale();
-    float2 paneSize = float2(168.0, 153.0);
-    float2 local = fract((fragCoord - resolution * 0.5) / (paneSize * (scale * featureSize)) + 0.5) - 0.5;
-    float2 q = abs(local) - 0.35;
-    float edge = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 0.104;
-    float body = 1.0 - smoothstep(-0.02, 0.005, edge);
-    float bevel = smoothstep(-0.14, -0.035, edge) * body;
-    float rim = (1.0 - smoothstep(0.006, 0.038, abs(edge + 0.022))) * body;
+    float2 p = (fragCoord - resolution * float2(0.23, 0.40)) / (scale * featureSize);
+    p = (p + tilt * 18.0) * float2(1.0, 0.87);
+    float radius = length(p);
+    float centerSoftness = 46.0;
+    float2 radial = p * inversesqrt(dot(p, p) + centerSoftness * centerSoftness);
+    float bend = sin(dot(p, float2(0.007, -0.012))) * 0.58;
+    float phase = radius * 0.041 + sin(radius * 0.016) * 0.85 + bend;
 
-    // The center magnifies; its rolled rim bends the image back the other way.
-    float2 distortion = -local * paneSize * (0.35 * body - 0.58 * bevel)
-        + tilt * (9.0 * body + 12.0 * bevel);
-    half4 glass = sampleWallpaper(fragCoord + distortion * (scale * strength));
-    float2 normal = local / max(length(local), 0.001);
-    float light = dot(normal, float2(-0.47, -0.64) + tilt * 0.38);
-    float seams = (1.0 - body) * 0.23 + max(-light, 0.0) * bevel * 0.22;
-    float3 color = float3(glass.rgb) * (1.0 - seams * strength)
-        + mix(float3(0.72), tint, 0.28) * (max(light + 0.24, 0.0) * rim * 0.36 * strength);
-    return half4(half3(clamp(color, 0.0, 1.0)), glass.a);
+    // The thicker center magnifies, and the spun rings bend the image in arcs.
+    float centerLens = 1.0 - smoothstep(12.0, 112.0, radius);
+    float ringSlope = cos(phase) * 0.72 + cos(phase * 2.0 + bend) * 0.18;
+    float lens = mix(ringSlope, -1.0, centerLens);
+    float depth = (37.0 + dot(radial, tilt) * 7.0) * scale * strength * min(featureSize, 1.3);
+    float2 offset = radial * lens * depth;
+    return refractWallpaper(fragCoord, offset);
 }
 """
