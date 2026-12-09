@@ -25,7 +25,7 @@ import dev.glasscast.app.ui.theme.LocalGlassTint
 import dev.glasscast.app.ui.theme.TintSwatches
 import dev.glasscast.app.ui.theme.tintWash
 
-/** Accent tint: a live "today" pill preview, the six swatches, and the interactive Shader Lab. */
+/** Accent tint: a live "today" pill preview, the six swatches, and the wallpaper controls. */
 @Composable
 internal fun AppearanceSection(
     selected: GlassTint,

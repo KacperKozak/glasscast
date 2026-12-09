@@ -12,11 +12,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -24,81 +22,24 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import dev.glasscast.app.core.settings.AppearanceStore
-import dev.glasscast.app.ui.shaders.WallpaperShaderPreset
 import dev.glasscast.app.ui.shaders.createWallpaperShader
+import dev.glasscast.app.ui.shaders.flutedWallpaperEffect
 import dev.glasscast.app.ui.theme.LocalGlassTint
 import dev.glasscast.app.ui.theme.Motion
 
 private const val MaxWallpaperBlurPx = 72f
 
 /**
- * Non-consuming touch observer state fed from the root launcher container so the live wallpaper
- * shader reacts to real Home taps and gesture-folder drags without interfering with any gesture.
- */
-class WallpaperTouchState {
-    var touching by mutableStateOf(false)
-    var position by mutableStateOf(Offset.Zero)
-    var rippleOrigin by mutableStateOf(Offset.Zero)
-    var rippleStartTime by mutableFloatStateOf(-10f)
-    var currentTime by mutableFloatStateOf(0f)
-
-    fun onDown(pos: Offset) {
-        touching = true
-        position = pos
-        rippleOrigin = pos
-        rippleStartTime = currentTime
-    }
-
-    fun onMove(pos: Offset) {
-        position = pos
-    }
-
-    fun onUp() {
-        touching = false
-    }
-}
-
-/** Observes pointer movement in [PointerEventPass.Initial] without consuming any event. */
-fun Modifier.observeWallpaperTouch(
-    enabled: Boolean,
-    state: WallpaperTouchState,
-): Modifier = if (!enabled) {
-    this
-} else {
-    pointerInput(state) {
-        awaitPointerEventScope {
-            while (true) {
-                val event = awaitPointerEvent(PointerEventPass.Initial)
-                val active = event.changes.firstOrNull { it.pressed }
-                if (active != null) {
-                    if (!state.touching) state.onDown(active.position) else state.onMove(active.position)
-                } else if (state.touching) {
-                    state.onUp()
-                }
-            }
-        }
-    }
-}
-
-/**
- * Full-screen custom wallpaper rendered behind [LauncherHome] when enabled in Settings.
- * Supports both clean photo mode ([WallpaperShaderPreset.NONE]) and live interactive AGSL shaders,
- * plus smooth GPU blur synchronized with [blurProgress] when Search/Settings/Edit overlays open.
+ * Full-screen custom wallpaper with optional Fluted optics and blur synchronized with [blurProgress].
  */
 @Composable
 internal fun LauncherWallpaperLayer(
     appearanceStore: AppearanceStore,
-    touchState: WallpaperTouchState,
     blurProgress: () -> Float,
-    pauseAnimation: Boolean,
+    isActive: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val preset by appearanceStore.wallpaperShader.collectAsState()
@@ -111,71 +52,26 @@ internal fun LauncherWallpaperLayer(
         photo = appearanceStore.loadWallpaperPhoto(maxEdge = 1920)
     }
 
-    var resumed by remember { mutableStateOf(true) }
-    LifecycleResumeEffect(Unit) {
-        resumed = true
-        onPauseOrDispose { resumed = false }
-    }
-
-    val parallax by rememberGyroParallax(enabled = gyroEnabled && resumed && !pauseAnimation)
+    val tilt by rememberWallpaperTilt(enabled = gyroEnabled, isActive = isActive)
     val overscanScale by animateFloatAsState(
         targetValue = if (gyroEnabled) 1.09f else 1f,
         animationSpec = Motion.Settle,
         label = "wallpaperOverscan",
     )
 
-    val supportsAgsl = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-    val shaderActive = supportsAgsl && preset != WallpaperShaderPreset.NONE
-    var size by remember { mutableStateOf(IntSize.Zero) }
-
-    val touchStrength by animateFloatAsState(
-        targetValue = if (touchState.touching) 1f else 0f,
-        animationSpec = Motion.Settle,
-        label = "homeWallpaperTouch",
-    )
-
-    // Only tick display frames while resumed, not covered by Settings, and using a live shader.
-    LaunchedEffect(resumed, pauseAnimation, shaderActive) {
-        if (!resumed || pauseAnimation || !shaderActive) return@LaunchedEffect
-        val baseTime = touchState.currentTime
-        var startNanos = -1L
-        while (true) {
-            withFrameNanos { nanos ->
-                if (startNanos < 0L) startNanos = nanos
-                touchState.currentTime = baseTime + (nanos - startNanos) / 1_000_000_000f
-            }
-        }
-    }
-
-    val shader = remember(preset, supportsAgsl) {
-        if (supportsAgsl) createWallpaperShader(preset) else null
+    val shader = remember(preset) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) createWallpaperShader(preset) else null
     }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .onSizeChanged { newSize ->
-                size = newSize
-                if (touchState.position == Offset.Zero && newSize.width > 0 && newSize.height > 0) {
-                    val center = Offset(newSize.width * 0.5f, newSize.height * 0.5f)
-                    touchState.position = center
-                    touchState.rippleOrigin = center
-                }
-            }
             .graphicsLayer {
                 val blurPx = (blurProgress().coerceIn(0f, 1f) * MaxWallpaperBlurPx)
-                val shaderEffect = if (shaderActive && shader != null && size.width > 0 && size.height > 0) {
-                    shader.setFloatUniform("resolution", size.width.toFloat(), size.height.toFloat())
-                    shader.setFloatUniform("time", touchState.currentTime)
-                    shader.setFloatUniform("touch", touchState.position.x, touchState.position.y)
-                    shader.setFloatUniform("touchStrength", touchStrength)
-                    shader.setFloatUniform("rippleOrigin", touchState.rippleOrigin.x, touchState.rippleOrigin.y)
-                    shader.setFloatUniform(
-                        "rippleAge",
-                        (touchState.currentTime - touchState.rippleStartTime).coerceAtLeast(0f),
-                    )
-                    shader.setFloatUniform("tint", tint.red, tint.green, tint.blue)
-                    RenderEffect.createRuntimeShaderEffect(shader, "content")
+                val shaderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    shader != null && size.width > 0f && size.height > 0f
+                ) {
+                    shader.flutedWallpaperEffect(size.width, size.height, tilt.x, tint)
                 } else {
                     null
                 }
@@ -201,8 +97,8 @@ internal fun LauncherWallpaperLayer(
                 scaleY = overscanScale
                 val maxShiftX = minOf(18.dp.toPx(), size.width * (overscanScale - 1f) * 0.48f)
                 val maxShiftY = minOf(18.dp.toPx(), size.height * (overscanScale - 1f) * 0.48f)
-                translationX = parallax.x * maxShiftX
-                translationY = parallax.y * maxShiftY
+                translationX = tilt.x * maxShiftX
+                translationY = tilt.y * maxShiftY
             }
         if (photo != null) {
             Image(

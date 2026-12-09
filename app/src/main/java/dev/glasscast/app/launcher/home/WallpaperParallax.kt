@@ -6,98 +6,87 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
-import kotlin.math.PI
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import kotlin.math.abs
+import kotlin.math.asin
 import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.sin
 
-// Full parallax travel reached at ~22 degrees of tilt from the adaptive neutral angle.
+// Full travel at roughly 22 degrees from the starting pose.
 private const val MaxTiltRadians = 0.38f
-private const val BaselineAdaptRate = 0.014f
 private const val SmoothFactor = 0.16f
+private const val TiltDeadZoneRadians = 0.012f
+private const val MinTiltChange = 0.004f
 
-/**
- * Returns a smooth, normalized `[-1, 1]` 2D tilt offset driven by the hardware gyro/accelerometer
- * fusion sensor ([Sensor.TYPE_GAME_ROTATION_VECTOR]).
- *
- * Uses a slowly adapting neutral baseline (iPhone-style) so holding the phone at any comfortable
- * angle automatically re-centers parallax travel, and unregisters completely when [enabled] is false.
- */
+/** Normalized tilt shared by the wallpaper photo parallax and Fluted optics. */
 @Composable
-internal fun rememberGyroParallax(enabled: Boolean): State<Offset> {
+internal fun rememberWallpaperTilt(enabled: Boolean, isActive: Boolean): State<Offset> {
     val context = LocalContext.current
-    val offset = remember { mutableStateOf(Offset.Zero) }
+    val tilt = remember(context, enabled) { mutableStateOf(Offset.Zero) }
 
-    DisposableEffect(context, enabled) {
-        if (!enabled) {
-            offset.value = Offset.Zero
-            return@DisposableEffect onDispose { }
-        }
-        val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-        val sensor = sensorManager?.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
-            ?: sensorManager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
-        if (sensorManager == null || sensor == null) {
-            offset.value = Offset.Zero
-            return@DisposableEffect onDispose { }
-        }
+    if (enabled && isActive) {
+        LifecycleResumeEffect(context) {
+            val manager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+            val start = tilt.value
+            val rotation = FloatArray(9)
+            var neutralZ: FloatArray? = null
+            var smoothed = start
 
-        val rotationMatrix = FloatArray(9)
-        val orientation = FloatArray(3)
-        var initialized = false
-        var baseRoll = 0f
-        var basePitch = 0f
-        var smoothX = 0f
-        var smoothY = 0f
+            val listener = object : SensorEventListener {
+                override fun onSensorChanged(event: SensorEvent) {
+                    if (event.values.size < 3) return
+                    SensorManager.getRotationMatrixFromVector(rotation, event.values)
+                    if (rotation.any { !it.isFinite() }) return
 
-        val listener = object : SensorEventListener {
-            override fun onSensorChanged(event: SensorEvent) {
-                SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
-                SensorManager.getOrientation(rotationMatrix, orientation)
-                val pitch = orientation[1]
-                val roll = orientation[2]
+                    val reference = neutralZ
+                    if (reference == null) {
+                        neutralZ = floatArrayOf(rotation[2], rotation[5], rotation[8])
+                        return
+                    }
 
-                if (!initialized) {
-                    baseRoll = roll
-                    basePitch = pitch
-                    initialized = true
-                    return
+                    // The last row of the relative rotation gives pitch and roll. Measuring
+                    // against the starting pose avoids the Euler singularity near upright.
+                    val x = reference[0] * rotation[0] + reference[1] * rotation[3] + reference[2] * rotation[6]
+                    val y = reference[0] * rotation[1] + reference[1] * rotation[4] + reference[2] * rotation[7]
+                    val z = reference[0] * rotation[2] + reference[1] * rotation[5] + reference[2] * rotation[8]
+                    val target = Offset(
+                        (start.x + normalizedTilt(atan2(x, z))).coerceIn(-1f, 1f),
+                        (start.y + normalizedTilt(-asin(y.coerceIn(-1f, 1f)))).coerceIn(-1f, 1f),
+                    )
+                    smoothed += (target - smoothed) * SmoothFactor
+                    if ((smoothed - tilt.value).getDistance() >= MinTiltChange) {
+                        tilt.value = smoothed
+                    }
                 }
 
-                val dRoll = wrapAngle(roll - baseRoll)
-                val dPitch = wrapAngle(pitch - basePitch)
-
-                // Slowly pull the neutral baseline toward the user's current holding posture.
-                baseRoll = wrapAngle(baseRoll + dRoll * BaselineAdaptRate)
-                basePitch = wrapAngle(basePitch + dPitch * BaselineAdaptRate)
-
-                // Move wallpaper opposite to device tilt to create natural depth behind icons.
-                val targetX = (-dRoll / MaxTiltRadians).coerceIn(-1f, 1f)
-                val targetY = (dPitch / MaxTiltRadians).coerceIn(-1f, 1f)
-
-                smoothX += (targetX - smoothX) * SmoothFactor
-                smoothY += (targetY - smoothY) * SmoothFactor
-                offset.value = Offset(smoothX, smoothY)
+                override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
             }
 
-            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
-        }
+            val registered = manager?.run {
+                val gameRotation = getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
+                val gameRegistered = gameRotation != null &&
+                    registerListener(listener, gameRotation, SensorManager.SENSOR_DELAY_GAME)
+                if (gameRegistered) {
+                    true
+                } else {
+                    val rotationSensor = getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+                    rotationSensor != null && registerListener(listener, rotationSensor, SensorManager.SENSOR_DELAY_GAME)
+                }
+            } ?: false
 
-        sensorManager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
-        onDispose {
-            sensorManager.unregisterListener(listener)
+            if (!registered) tilt.value = Offset.Zero
+            onPauseOrDispose {
+                if (registered) manager?.unregisterListener(listener)
+            }
         }
     }
 
-    return offset
+    return tilt
 }
 
-private fun wrapAngle(radians: Float): Float {
-    val wrapped = atan2(sin(radians.toDouble()), cos(radians.toDouble())).toFloat()
-    return if (wrapped.isNaN() || wrapped < -PI || wrapped > PI) 0f else wrapped
-}
+private fun normalizedTilt(radians: Float): Float =
+    if (abs(radians) < TiltDeadZoneRadians) 0f else radians / MaxTiltRadians

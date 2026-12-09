@@ -1,6 +1,5 @@
 package dev.glasscast.app.launcher.settings
 
-import android.graphics.RenderEffect
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -11,8 +10,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,33 +30,28 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.glasscast.app.core.settings.AppearanceStore
 import dev.glasscast.app.launcher.home.WallpaperProceduralBackdrop
-import dev.glasscast.app.launcher.home.rememberGyroParallax
+import dev.glasscast.app.launcher.home.rememberWallpaperTilt
 import dev.glasscast.app.ui.shaders.WallpaperShaderPreset
 import dev.glasscast.app.ui.shaders.createWallpaperShader
+import dev.glasscast.app.ui.shaders.flutedWallpaperEffect
 import dev.glasscast.app.ui.theme.GlassColors
 import dev.glasscast.app.ui.theme.GlassShapes
 import dev.glasscast.app.ui.theme.LocalGlassTint
@@ -72,9 +64,9 @@ import kotlinx.coroutines.launch
 private val PreviewShape = RoundedCornerShape(18.dp)
 
 /**
- * Interactive AGSL wallpaper studio inside Settings > Appearance.
+ * Wallpaper preview and controls inside Settings > Appearance.
  * Persists a custom photo (via Android Photo Picker, zero permissions), lets the user toggle
- * Home wallpaper usage on/off, and switch between clean photo ("None") and live GPU effects.
+ * Home wallpaper usage on/off, and switch between clean photo ("None") and Fluted glass.
  */
 @Composable
 internal fun ShaderLab(
@@ -117,7 +109,8 @@ internal fun ShaderLab(
                 Text(
                     when {
                         !enabled -> "Using system wallpaper"
-                        preset == WallpaperShaderPreset.NONE -> "Active on Home · no effect"
+                        preset == WallpaperShaderPreset.NONE || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ->
+                            "Active on Home · no effect"
                         else -> "Active on Home · ${preset.label}"
                     },
                     color = GlassColors.TextSubtle,
@@ -210,7 +203,7 @@ internal fun ShaderLab(
             Column(Modifier.weight(1f)) {
                 Text("Gyro depth", color = GlassColors.TextPrimary, fontSize = 14.5.sp)
                 Text(
-                    if (gyroEnabled) "Subtle parallax shift as you tilt" else "Off · stationary wallpaper",
+                    if (gyroEnabled) "Wallpaper responds as you tilt" else "Off · stationary wallpaper",
                     color = GlassColors.TextSubtle,
                     fontSize = 12.sp,
                 )
@@ -262,101 +255,30 @@ private fun ShaderPreviewCanvas(
     isActive: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val supportsAgsl = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-    val shaderActive = supportsAgsl && preset != WallpaperShaderPreset.NONE
-
-    val parallax by rememberGyroParallax(enabled = gyroEnabled && isActive)
+    val tilt by rememberWallpaperTilt(enabled = gyroEnabled, isActive = isActive)
     val overscanScale by animateFloatAsState(
         targetValue = if (gyroEnabled) 1.09f else 1f,
         animationSpec = Motion.Settle,
         label = "previewOverscan",
     )
 
-    var size by remember { mutableStateOf(IntSize.Zero) }
-    var timeSeconds by remember { mutableFloatStateOf(0f) }
-    var touching by remember { mutableStateOf(false) }
-    var hasInteracted by remember { mutableStateOf(false) }
-    var touchPos by remember { mutableStateOf(Offset.Zero) }
-    var rippleOrigin by remember { mutableStateOf(Offset.Zero) }
-    var rippleStartTime by remember { mutableFloatStateOf(-10f) }
-
-    val touchStrength by animateFloatAsState(
-        targetValue = if (touching) 1f else 0f,
-        animationSpec = Motion.Settle,
-        label = "shaderTouch",
-    )
-    val hintAlpha by animateFloatAsState(
-        targetValue = if (hasInteracted || !shaderActive) 0f else 1f,
-        animationSpec = Motion.Settle,
-        label = "shaderHint",
-    )
-
-    LaunchedEffect(isActive, shaderActive) {
-        if (!isActive || !shaderActive) return@LaunchedEffect
-        var startNanos = -1L
-        while (true) {
-            withFrameNanos { nanos ->
-                if (startNanos < 0L) startNanos = nanos
-                timeSeconds = (nanos - startNanos) / 1_000_000_000f
-            }
-        }
-    }
-
-    val shader = remember(preset, supportsAgsl) {
-        if (supportsAgsl) createWallpaperShader(preset) else null
+    val shader = remember(preset) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) createWallpaperShader(preset) else null
     }
 
     Box(
         modifier = modifier
             .clip(PreviewShape)
-            .hairline(PreviewShape, alpha = 0.14f)
-            .onSizeChanged { newSize ->
-                size = newSize
-                if (!hasInteracted && newSize.width > 0 && newSize.height > 0) {
-                    val center = Offset(newSize.width * 0.5f, newSize.height * 0.5f)
-                    touchPos = center
-                    rippleOrigin = center
-                }
-            }
-            .pointerInput(shaderActive) {
-                if (!shaderActive) return@pointerInput
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    down.consume()
-                    touching = true
-                    hasInteracted = true
-                    touchPos = down.position
-                    rippleOrigin = down.position
-                    rippleStartTime = timeSeconds
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) {
-                            change.consume()
-                            break
-                        }
-                        change.consume()
-                        touchPos = change.position
-                    }
-                    touching = false
-                }
-            },
+            .hairline(PreviewShape, alpha = 0.14f),
     ) {
         Box(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    renderEffect = if (shaderActive && shader != null && size.width > 0 && size.height > 0) {
-                        shader.setFloatUniform("resolution", size.width.toFloat(), size.height.toFloat())
-                        shader.setFloatUniform("time", timeSeconds)
-                        shader.setFloatUniform("touch", touchPos.x, touchPos.y)
-                        shader.setFloatUniform("touchStrength", touchStrength)
-                        shader.setFloatUniform("rippleOrigin", rippleOrigin.x, rippleOrigin.y)
-                        shader.setFloatUniform("rippleAge", (timeSeconds - rippleStartTime).coerceAtLeast(0f))
-                        shader.setFloatUniform("tint", tint.red, tint.green, tint.blue)
-                        RenderEffect
-                            .createRuntimeShaderEffect(shader, "content")
-                            .asComposeRenderEffect()
+                    renderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        shader != null && size.width > 0f && size.height > 0f
+                    ) {
+                        shader.flutedWallpaperEffect(size.width, size.height, tilt.x, tint).asComposeRenderEffect()
                     } else {
                         null
                     }
@@ -369,8 +291,8 @@ private fun ShaderPreviewCanvas(
                     scaleY = overscanScale
                     val maxShiftX = minOf(10.dp.toPx(), this.size.width * (overscanScale - 1f) * 0.48f)
                     val maxShiftY = minOf(10.dp.toPx(), this.size.height * (overscanScale - 1f) * 0.48f)
-                    translationX = parallax.x * maxShiftX
-                    translationY = parallax.y * maxShiftY
+                    translationX = tilt.x * maxShiftX
+                    translationY = tilt.y * maxShiftY
                 }
             if (photo != null) {
                 Image(
@@ -384,7 +306,7 @@ private fun ShaderPreviewCanvas(
             }
         }
 
-        if (!supportsAgsl && preset != WallpaperShaderPreset.NONE) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU && preset != WallpaperShaderPreset.NONE) {
             Text(
                 "Effects require Android 13+",
                 color = GlassColors.TextMuted,
@@ -393,17 +315,6 @@ private fun ShaderPreviewCanvas(
                     .align(Alignment.Center)
                     .quietFill(GlassShapes.Pill, alpha = 0.55f)
                     .padding(horizontal = 12.dp, vertical = 6.dp),
-            )
-        } else if (hintAlpha > 0.01f) {
-            Text(
-                "Touch or drag to interact",
-                color = GlassColors.TextPrimary.copy(alpha = 0.78f * hintAlpha),
-                fontSize = 11.5.sp,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(12.dp)
-                    .quietFill(GlassShapes.Pill, alpha = 0.36f * hintAlpha)
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
             )
         }
     }
