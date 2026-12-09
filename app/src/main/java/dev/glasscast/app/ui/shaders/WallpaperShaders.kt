@@ -86,6 +86,13 @@ float pixelScale() {
 half4 sampleWallpaper(float2 point) {
     return content.eval(clamp(point, float2(0.5), max(resolution - 0.5, float2(0.5))));
 }
+
+half4 refractWallpaper(float2 point, float2 offset) {
+    // Ease outward bends into the pane boundary before they hit the texture clamp.
+    float2 room = mix(point - 0.5, resolution - 0.5 - point, step(0.0, offset));
+    float2 edgeFade = smoothstep(float2(0.0), max(abs(offset) * 2.0, 1.0), room);
+    return sampleWallpaper(point + offset * edgeFade);
+}
 """
 
 private const val FLUTED_AGSL = """

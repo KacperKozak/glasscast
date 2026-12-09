@@ -72,7 +72,7 @@ half4 main(float2 fragCoord) {
     float2 face = 2.0 * shardHash(nearCell + float2(19.0, 43.0)) - 1.0;
     float2 displacement = face * (float2(58.0, 49.0) + tilt * 23.0)
         + nearSite * (10.0 + face.x * 6.0);
-    half4 glass = sampleWallpaper(fragCoord + displacement * (scale * strength));
+    half4 glass = refractWallpaper(fragCoord, displacement * (scale * strength));
     float2 bisector = nextSite - nearSite;
     float separation = max(length(bisector), 0.001);
     float edge = (nextD - nearD) / (2.0 * separation);
