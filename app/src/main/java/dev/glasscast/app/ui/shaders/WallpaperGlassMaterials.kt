@@ -122,3 +122,76 @@ half4 main(float2 fragCoord) {
     return half4(half3(clamp(color, 0.0, 1.0)), glass.a);
 }
 """
+
+internal const val RAIN_GLASS_AGSL = """
+float streakRandom(float index) {
+    return fract(sin(index * 127.1 + 13.7) * 43758.5453);
+}
+
+half4 main(float2 fragCoord) {
+    float scale = pixelScale();
+    float2 p = fragCoord / (float2(42.0, 245.0) * (scale * featureSize));
+    float position = p.x + 0.13 * sin(p.y * 1.8) + 0.06 * sin(p.y * 5.3 + p.x * 0.21);
+    float column = floor(position);
+    float2 slope = float2(0.0);
+    float glint = 0.0;
+    for (int i = -1; i <= 1; ++i) {
+        float index = column + float(i);
+        float seed = streakRandom(index);
+        float lengthSeed = streakRandom(index + 73.0);
+        float axis = index + 0.5 + (seed - 0.5) * 0.62
+            + sin(p.y * (1.3 + seed * 1.2) + seed * 6.28) * 0.11;
+        float offset = (position - axis) / (0.18 + lengthSeed * 0.23);
+        float lengthwise = sin(p.y * (0.87 + lengthSeed * 1.3) + seed * 16.0) * 0.5 + 0.5;
+        float thickness = mix(0.38, 1.0, smoothstep(0.06, 0.84, lengthwise));
+        float body = exp(-offset * offset * 1.75) * thickness;
+        slope += float2(offset * body, body * (lengthwise - 0.5) * 0.2);
+        float brightEdge = (offset + 0.39 - tilt.x * 0.24) * 3.8;
+        glint += exp(-brightEdge * brightEdge) * thickness;
+    }
+    half4 glass = sampleWallpaper(fragCoord + slope * float2(66.0 + tilt.x * 15.0, 24.0) * (scale * strength));
+    float3 color = float3(glass.rgb) * (1.0 - max(slope.x, 0.0) * strength * 0.18)
+        + mix(float3(0.75), tint, 0.25) * (glint * strength * 0.095);
+    return half4(half3(clamp(color, 0.0, 1.0)), glass.a);
+}
+"""
+
+internal const val CROSS_REEDED_AGSL = """
+half4 main(float2 fragCoord) {
+    float scale = pixelScale();
+    float2 phase = fragCoord / (float2(12.4, 15.7) * (scale * featureSize)) + tilt * 0.72;
+    float2 slope = sin(phase);
+    float2 glints = max(cos(phase), 0.0);
+    float2 offset = slope * float2(18.0, 14.0) * (scale * strength);
+    half4 glass = sampleWallpaper(fragCoord + offset);
+    float highlights = pow(glints.x, 12.0) * 0.12 + pow(glints.y, 13.0) * 0.085;
+    float grooves = max(-slope.x, 0.0) * max(-slope.y, 0.0);
+    float3 color = float3(glass.rgb) * (1.0 - grooves * strength * 0.10)
+        + mix(float3(0.71), tint, 0.29) * (highlights * strength);
+    return half4(half3(clamp(color, 0.0, 1.0)), glass.a);
+}
+"""
+
+internal const val GLASS_BLOCKS_AGSL = """
+half4 main(float2 fragCoord) {
+    float scale = pixelScale();
+    float2 paneSize = float2(168.0, 153.0);
+    float2 local = fract((fragCoord - resolution * 0.5) / (paneSize * (scale * featureSize)) + 0.5) - 0.5;
+    float2 q = abs(local) - 0.35;
+    float edge = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 0.104;
+    float body = 1.0 - smoothstep(-0.02, 0.005, edge);
+    float bevel = smoothstep(-0.14, -0.035, edge) * body;
+    float rim = (1.0 - smoothstep(0.006, 0.038, abs(edge + 0.022))) * body;
+
+    // The center magnifies; its rolled rim bends the image back the other way.
+    float2 distortion = -local * paneSize * (0.35 * body - 0.58 * bevel)
+        + tilt * (9.0 * body + 12.0 * bevel);
+    half4 glass = sampleWallpaper(fragCoord + distortion * (scale * strength));
+    float2 normal = local / max(length(local), 0.001);
+    float light = dot(normal, float2(-0.47, -0.64) + tilt * 0.38);
+    float seams = (1.0 - body) * 0.23 + max(-light, 0.0) * bevel * 0.22;
+    float3 color = float3(glass.rgb) * (1.0 - seams * strength)
+        + mix(float3(0.72), tint, 0.28) * (max(light + 0.24, 0.0) * rim * 0.36 * strength);
+    return half4(half3(clamp(color, 0.0, 1.0)), glass.a);
+}
+"""
