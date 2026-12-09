@@ -20,27 +20,43 @@ float3 iceSurface(float2 p) {
     return float3(mix(lower, upper, blend.y), dx, (upper - lower) * rate.y);
 }
 
+// Fold the height at a contour, with a rounded crest to keep thin ridges smooth.
+float2 iceRidgeSlope(float3 surface, float contour) {
+    float h = surface.x - contour;
+    return -surface.yz * (h * inversesqrt(h * h + 0.0064));
+}
+
 half4 main(float2 fragCoord) {
     float scale = pixelScale();
     float2 p = fragCoord / (10.0 * scale * featureSize);
     float3 patch = iceSurface(p * 0.073 + 19.0);
     float thickness = smoothstep(0.20, 0.83, patch.x);
-    float2 flow = p * float2(1.0, 0.66) + patch.yz * 2.4;
-    float3 ripple = iceSurface(flow);
-    float2 rotated = float2(flow.y, -flow.x) * 2.2 + ripple.zx * 1.1 + 41.0;
+    float2 flow = float2(p.x + p.y * 0.16, p.y * 0.58) + patch.yz * 2.4;
+    float3 swell = iceSurface(flow * 0.36 + 27.0);
+    float2 wrinkles = flow + (swell.x - 0.5) * float2(1.55, -1.32);
+    float3 ripple = iceSurface(wrinkles);
+    float2 rotated = float2(wrinkles.y, -wrinkles.x) * 2.1 + ripple.zx * 1.1 + 41.0;
     float3 fine = iceSurface(rotated);
-    float2 slope = ripple.yz * 0.60 + fine.zy * float2(-0.50, 0.50);
+    float2 ridge = iceRidgeSlope(ripple, mix(0.37, 0.63, swell.x));
+    float2 detail = iceRidgeSlope(fine, 0.51);
+    float2 slope = swell.yz * 0.30 + ridge * 0.75 + float2(-detail.y, detail.x) * 0.49;
 
-    // Ripples distort the wallpaper more strongly where the ice has built up.
-    float2 offset = patch.yz * 12.0 + slope * mix(3.0, 9.0, thickness);
+    // Both the transmitted ray and the reflected light follow the same ice surface.
+    float3 view = normalize(float3(tilt * 0.22, 1.0));
+    float3 normal = normalize(float3(-slope * mix(0.72, 1.55, thickness), 1.0));
+    float3 ray = refract(-view, normal, 0.765);
+    float2 bend = ray.xy / -ray.z + view.xy * 0.765;
+    float2 offset = patch.yz * 12.0 + bend * 42.0;
     half4 diffuse = refractWallpaper(fragCoord, offset * (scale * strength));
-    float light = dot(slope, float2(-0.44, -0.66) + tilt * 0.32);
-    float glint = smoothstep(0.16, 0.76, light) * mix(0.025, 0.115, thickness);
-    float shade = min(light, 0.0) * 0.12;
+
+    float3 reflected = reflect(-view, normal);
+    float sheen = smoothstep(0.84, 0.99, dot(reflected, float3(-0.42, -0.33, 0.845)));
+    float grazing = 1.0 - max(dot(normal, view), 0.0);
+    float haze = mix(0.018, 0.10, thickness) + grazing * grazing * 0.32;
+    float shade = min(dot(slope, float2(-0.42, -0.57)), 0.0) * 0.15;
     float3 frost = mix(float3(0.66, 0.81, 0.90), tint, 0.08);
-    float3 color = mix(float3(diffuse.rgb) * (1.0 + shade * strength),
-        frost, strength * mix(0.018, 0.10, thickness));
-    color += frost * (glint * strength);
+    float3 color = mix(float3(diffuse.rgb) * (1.0 + shade * strength), frost, strength * haze);
+    color += frost * (sheen * strength * mix(0.055, 0.18, thickness));
     return half4(half3(clamp(color, 0.0, 1.0)), diffuse.a);
 }
 """
