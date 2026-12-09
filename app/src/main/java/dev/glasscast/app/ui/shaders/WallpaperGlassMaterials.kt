@@ -90,29 +90,25 @@ uniform float wavePhase;
 
 half4 main(float2 fragCoord) {
     float scale = pixelScale();
-    float2 p = fragCoord / (scale * featureSize);
-    float2 swellDirection = float2(0.21, 0.978);
-    float2 crossingDirection = float2(-0.67, 0.742);
-    float bend = sin(dot(p, float2(0.011, -0.003)) + wavePhase * 3.0) * 1.6
-        + sin(dot(p, float2(0.023, 0.016)) - wavePhase * 4.0) * 0.48;
-    float swell = dot(p, swellDirection) * 0.069 + bend - wavePhase * 13.0;
-    float crossing = dot(p, crossingDirection) * 0.096 - bend * 0.75 - wavePhase * 17.0;
-    float fine = dot(p, float2(-0.025, 0.164)) + bend * 1.6 - wavePhase * 23.0;
+    float2 p = (fragCoord - resolution * 0.5) / (scale * featureSize) + tilt * 9.0;
+    float2 bendFrequency = float2(0.008, -0.004);
+    float2 swellFrequency = float2(0.010, 0.035);
+    float2 crossFrequency = float2(-0.026, 0.028);
+    float2 rippleFrequency = float2(0.019, 0.067);
+    float longWave = dot(p, bendFrequency) + wavePhase * 3.0;
+    float bend = sin(longWave);
+    float2 bendSlope = bendFrequency * cos(longWave);
+    float swell = dot(p, swellFrequency) + 1.65 * bend - wavePhase * 13.0;
+    float crossWave = dot(p, crossFrequency) - 1.2 * bend - wavePhase * 17.0;
+    float ripple = dot(p, rippleFrequency) + 0.8 * bend + wavePhase * 19.0;
 
-    // The main swell has long crests; cross ripples split and kink them.
-    float crest = sin(swell);
-    float2 slope = swellDirection * cos(swell) * (0.68 + crest * 0.19)
-        + crossingDirection * cos(crossing) * 0.27 + float2(-0.15, 0.99) * cos(fine) * 0.11;
-    float2 refraction = slope * (float2(25.0, 20.0) + tilt * 6.0) * (scale * strength);
-    half4 glass = sampleWallpaper(fragCoord + refraction);
-    float seam = sin(swell + sin(crossing) * 0.25 + tilt.y * 0.28);
-    float highlight = smoothstep(0.942, 0.997, seam) * (0.075 + 0.065 * (0.5 + 0.5 * sin(crossing)));
-    highlight += smoothstep(0.968, 1.0, sin(crossing + crest * 0.37)) * 0.043;
-    float shadow = smoothstep(0.83, 0.99, sin(swell + 0.62)) * 0.072;
-    float3 color = float3(glass.rgb) * (1.0 - shadow * strength)
-        + mix(float3(0.63, 0.83, 0.93), tint, 0.23)
-        * (highlight * strength);
-    return half4(half3(clamp(color, 0.0, 1.0)), glass.a);
+    // The derivative of the wave height steers the ray through the water.
+    float2 slope = (swellFrequency + 1.65 * bendSlope) * (15.0 * cos(swell))
+        + (crossFrequency - 1.2 * bendSlope) * (8.5 * cos(crossWave))
+        + (rippleFrequency + 0.8 * bendSlope) * (1.5 * cos(ripple));
+    float2 refraction = slope * inversesqrt(1.0 + dot(slope, slope));
+    float depth = 46.0 * scale * strength * min(featureSize, 1.35);
+    return refractWallpaper(fragCoord, refraction * depth);
 }
 """
 
