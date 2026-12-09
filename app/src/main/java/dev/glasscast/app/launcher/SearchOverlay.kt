@@ -250,7 +250,7 @@ internal fun SearchOverlay(
                         item {
                             Text(
                                 "Apps, settings, math (25*4), clips",
-                                color = Color.White,
+                                color = GlassColors.TextSubtle,
                                 fontSize = 12.sp,
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
                                 textAlign = TextAlign.Center,
@@ -427,7 +427,7 @@ internal fun GlassSearchField(
                     if (query.isEmpty()) {
                         Text(
                             placeholder,
-                            color = Color.White,
+                            color = GlassColors.TextSubtle,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Light,
                             maxLines = 1,

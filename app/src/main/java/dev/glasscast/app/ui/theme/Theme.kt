@@ -35,9 +35,9 @@ object GlassColors {
     val Rose = Color(0xFFFF9EB1)
 
     // Text
-    val TextPrimary = Color(0xFFF2F5FB)
-    val TextMuted = Color(0xFF98A3B8)
-    val TextSubtle = Color(0xFF6B7489)
+    val TextPrimary = Color.White
+    val TextMuted = Color.White.copy(alpha = 0.82f)
+    val TextSubtle = Color.White.copy(alpha = 0.72f)
 
     // Keyboard
     val KeyboardBgTop = Color(0xE6121724)
