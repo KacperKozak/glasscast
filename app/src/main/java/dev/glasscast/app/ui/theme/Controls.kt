@@ -12,6 +12,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -95,13 +96,10 @@ fun SegmentedTextRow(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    wrap: Boolean = false,
 ) {
     val tint = LocalGlassTint.current.color
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    val segments: @Composable () -> Unit = {
         options.forEachIndexed { index, label ->
             val selected = index == selectedIndex
             val fg by animateColorAsState(
@@ -125,6 +123,19 @@ fun SegmentedTextRow(
                 )
             }
         }
+    }
+    if (wrap) {
+        FlowRow(
+            modifier = modifier,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) { segments() }
+    } else {
+        Row(
+            modifier = modifier,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) { segments() }
     }
 }
 

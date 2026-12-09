@@ -10,7 +10,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,7 +21,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -42,6 +40,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -51,7 +51,8 @@ import dev.glasscast.app.launcher.home.WallpaperProceduralBackdrop
 import dev.glasscast.app.launcher.home.rememberWallpaperTilt
 import dev.glasscast.app.ui.shaders.WallpaperShaderPreset
 import dev.glasscast.app.ui.shaders.createWallpaperShader
-import dev.glasscast.app.ui.shaders.flutedWallpaperEffect
+import dev.glasscast.app.ui.shaders.rememberWallpaperWavePhase
+import dev.glasscast.app.ui.shaders.wallpaperEffect
 import dev.glasscast.app.ui.theme.GlassColors
 import dev.glasscast.app.ui.theme.GlassShapes
 import dev.glasscast.app.ui.theme.LocalGlassTint
@@ -66,7 +67,7 @@ private val PreviewShape = RoundedCornerShape(18.dp)
 /**
  * Wallpaper preview and controls inside Settings > Appearance.
  * Persists a custom photo (via Android Photo Picker, zero permissions), lets the user toggle
- * Home wallpaper usage on/off, and switch between clean photo ("None") and Fluted glass.
+ * Home wallpaper usage on/off, and switch between clean photo ("None") and glass styles.
  */
 @Composable
 internal fun ShaderLab(
@@ -168,9 +169,8 @@ internal fun ShaderLab(
             selectedIndex = preset.ordinal,
             onSelect = { appearanceStore.setWallpaperShader(WallpaperShaderPreset.entries[it]) },
             compact = true,
-            modifier = Modifier
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = SettingsInset - 4.dp),
+            wrap = true,
+            modifier = Modifier.padding(horizontal = SettingsInset - 4.dp),
         )
 
         Spacer(Modifier.height(6.dp))
@@ -203,7 +203,7 @@ internal fun ShaderLab(
             Column(Modifier.weight(1f)) {
                 Text("Gyro depth", color = GlassColors.TextPrimary, fontSize = 14.5.sp)
                 Text(
-                    if (gyroEnabled) "Wallpaper responds as you tilt" else "Off · stationary wallpaper",
+                    if (gyroEnabled) "Wallpaper responds as you tilt" else "Off · tilt motion paused",
                     color = GlassColors.TextSubtle,
                     fontSize = 12.sp,
                 )
@@ -255,7 +255,9 @@ private fun ShaderPreviewCanvas(
     isActive: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val tilt by rememberWallpaperTilt(enabled = gyroEnabled, isActive = isActive)
+    var visible by remember { mutableStateOf(false) }
+    val isVisible = isActive && visible
+    val tilt by rememberWallpaperTilt(enabled = gyroEnabled, isActive = isVisible)
     val overscanScale by animateFloatAsState(
         targetValue = if (gyroEnabled) 1.09f else 1f,
         animationSpec = Motion.Settle,
@@ -265,9 +267,12 @@ private fun ShaderPreviewCanvas(
     val shader = remember(preset) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) createWallpaperShader(preset) else null
     }
+    val isWater = preset == WallpaperShaderPreset.WATER
+    val wavePhase by rememberWallpaperWavePhase(animate = isWater && shader != null && isVisible)
 
     Box(
         modifier = modifier
+            .onGloballyPositioned { visible = !it.boundsInWindow().isEmpty }
             .clip(PreviewShape)
             .hairline(PreviewShape, alpha = 0.14f),
     ) {
@@ -278,7 +283,8 @@ private fun ShaderPreviewCanvas(
                     renderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                         shader != null && size.width > 0f && size.height > 0f
                     ) {
-                        shader.flutedWallpaperEffect(size.width, size.height, tilt.x, tint).asComposeRenderEffect()
+                        shader.wallpaperEffect(preset, size.width, size.height, tilt, tint, if (isWater) wavePhase else null)
+                            .asComposeRenderEffect()
                     } else {
                         null
                     }

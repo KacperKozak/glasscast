@@ -25,15 +25,17 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import dev.glasscast.app.core.settings.AppearanceStore
+import dev.glasscast.app.ui.shaders.WallpaperShaderPreset
 import dev.glasscast.app.ui.shaders.createWallpaperShader
-import dev.glasscast.app.ui.shaders.flutedWallpaperEffect
+import dev.glasscast.app.ui.shaders.rememberWallpaperWavePhase
+import dev.glasscast.app.ui.shaders.wallpaperEffect
 import dev.glasscast.app.ui.theme.LocalGlassTint
 import dev.glasscast.app.ui.theme.Motion
 
 private const val MaxWallpaperBlurPx = 72f
 
 /**
- * Full-screen custom wallpaper with optional Fluted optics and blur synchronized with [blurProgress].
+ * Full-screen custom wallpaper with glass optics and blur synchronized with [blurProgress].
  */
 @Composable
 internal fun LauncherWallpaperLayer(
@@ -62,6 +64,8 @@ internal fun LauncherWallpaperLayer(
     val shader = remember(preset) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) createWallpaperShader(preset) else null
     }
+    val isWater = preset == WallpaperShaderPreset.WATER
+    val wavePhase by rememberWallpaperWavePhase(animate = isWater && shader != null && isActive)
 
     Box(
         modifier = modifier
@@ -71,7 +75,7 @@ internal fun LauncherWallpaperLayer(
                 val shaderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                     shader != null && size.width > 0f && size.height > 0f
                 ) {
-                    shader.flutedWallpaperEffect(size.width, size.height, tilt.x, tint)
+                    shader.wallpaperEffect(preset, size.width, size.height, tilt, tint, if (isWater) wavePhase else null)
                 } else {
                     null
                 }

@@ -256,7 +256,7 @@ fun LauncherScreen(
                 LauncherWallpaperLayer(
                     appearanceStore = appearanceStore,
                     blurProgress = { controller.aggregatedBlur() },
-                    isActive = !controller.isSettingsOpen,
+                    isActive = controller.isIdle,
                 )
             }
             Box(Modifier.fillMaxSize().background(HomeVignette))
